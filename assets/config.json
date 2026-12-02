@@ -1,0 +1,32 @@
+{
+  "logicalSize": { "width": 1920, "height": 1080 },
+  "colors": {
+    "background": "#0A0A0F",
+    "backgroundCenter": "#10121D",
+    "brand": "#4D6BFE",
+    "light": "#8197FF",
+    "highlight": "#DCE4FF"
+  },
+  "durationMs": {
+    "signature": 3200,
+    "hold": 800,
+    "transition": 1200,
+    "whaleOutline": 1450,
+    "whaleFill": 950,
+    "whalePulse": 600,
+    "fade": 200,
+    "skipFade": 300,
+    "reducedMotion": 700
+  },
+  "glow": {
+    "smallRadiusPx": 4,
+    "largeRadiusPx": 16,
+    "smallOpacity": 0.54,
+    "largeOpacity": 0.19,
+    "pulseOpacity": 0.24
+  },
+  "particles": {
+    "count": 2048,
+    "minimum": 512
+  }
+}

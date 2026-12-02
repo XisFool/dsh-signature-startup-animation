@@ -1,0 +1,48 @@
+{
+  "name": "dsh-signature-startup-animation",
+  "version": "0.1.0",
+  "description": "DeepSeek Harness 桌面版启动动画：手写舒展签名汇聚成鲸鱼",
+  "type": "module",
+  "main": "./src/index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./src/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "lib",
+    "assets",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check lib/boot.js"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "startup",
+    "splash"
+  ],
+  "license": "MIT",
+  "packageManager": "pnpm@11.28.5",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

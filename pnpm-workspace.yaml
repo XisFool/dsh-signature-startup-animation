@@ -1,0 +1,4 @@
+# pnpm 11 fails an install whose dependency scripts are unlisted. esbuild works
+# without its postinstall (the binary ships as a platform package), so deny it.
+allowBuilds:
+  esbuild: false

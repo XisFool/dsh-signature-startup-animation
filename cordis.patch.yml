@@ -1,0 +1,11 @@
+# dsh-signature-startup-animation —— DSH bundle patch
+#
+# mode 是播放频率，改动在下次启动应用后生效（桌面外壳只在 Host 就绪时收集一次注入行）：
+#   every  每次启动都播放（默认）
+#   daily  每天首次启动播放，按本地日历日期判断
+#   off    关闭
+- insert:
+    - id: dsh-signature-startup-animation
+      name: dsh-signature-startup-animation
+      config:
+        mode: every
