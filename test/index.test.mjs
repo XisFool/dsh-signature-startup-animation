@@ -7,6 +7,7 @@ import { decide, MODES } from '../src/decision.js';
 
 const BOOT = new URL('../lib/boot.js', import.meta.url);
 const SESSION_KEY = 'dsh-signature-startup-animation.played';
+const DATE_KEY = 'dsh-signature-startup-animation.lastPlayedDate';
 
 /** Apply the Host half against a context that records listeners. */
 function load(config) {
@@ -24,15 +25,25 @@ function rowsFor(config) {
   return table;
 }
 
-/** A page with just enough DOM for the player to start and fail on the missing canvas. */
-function page(mode, storages = {}) {
+/** A page with controllable scheduling and a Canvas that fails on context creation. */
+function page(mode, storages = {}, withWorkspace = false) {
   const appended = [];
   const removed = [];
+  const timers = new Map();
+  const frames = new Map();
+  const observers = new Set();
+  const events = new EventTarget();
+  let next = 0;
+  let mounted = false;
+  let canvasRequests = 0;
+  const root = { querySelector: () => mounted ? {} : null };
   const document = {
+    getElementById: () => withWorkspace ? root : null,
     createElement(tag) {
       const element = {
         tagName: tag.toUpperCase(), style: {}, ownerDocument: document, children: [],
-        setAttribute() {}, getContext: () => null,
+        setAttribute() {},
+        getContext() { canvasRequests += 1; return null; },
         append(child) { this.children.push(child); },
         remove() { removed.push(this); },
       };
@@ -41,6 +52,7 @@ function page(mode, storages = {}) {
     body: { append: (node) => appended.push(node) },
     documentElement: { append: (node) => appended.push(node) },
   };
+  root.ownerDocument = document;
   const storage = (filled = new Map()) => ({
     getItem: (key) => filled.get(key) ?? null,
     setItem: (key, value) => filled.set(key, String(value)),
@@ -49,23 +61,48 @@ function page(mode, storages = {}) {
   const sessionStorage = storage(storages.session);
   const localStorage = storage(storages.local);
   const window = {
-    setTimeout, clearTimeout, Promise, AbortController, performance,
-    addEventListener() {}, removeEventListener() {},
-    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    setTimeout(callback, delay) { timers.set(++next, { callback, delay }); return next; },
+    clearTimeout(id) { timers.delete(id); },
+    addEventListener: events.addEventListener.bind(events),
+    requestAnimationFrame(callback) { frames.set(++next, callback); return next; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    MutationObserver: class {
+      constructor(callback) { this.callback = callback; }
+      observe() { observers.add(this); }
+      disconnect() { observers.delete(this); }
+    },
     matchMedia: () => ({ matches: false }), devicePixelRatio: 1,
   };
   document.defaultView = window;
   const warnings = [];
   const context = vm.createContext({
     __DSH_SPLASH_MODE__: mode, document, sessionStorage, localStorage,
-    setTimeout, clearTimeout, console: { warn: (...args) => warnings.push(args) },
+    AbortController, setTimeout: window.setTimeout, clearTimeout: window.clearTimeout,
+    console: { warn: (...args) => warnings.push(args) },
   });
-  return { context, appended, removed, sessionStorage, localStorage, warnings };
+  return {
+    context, appended, removed, sessionStorage, localStorage, warnings, timers, frames, observers, events,
+    get canvasRequests() { return canvasRequests; },
+    mountWorkspace() {
+      mounted = true;
+      for (const observer of [...observers]) observer.callback();
+    },
+    paint() {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback();
+    },
+    fireTimer(delay) {
+      const [id, { callback }] = [...timers].find(([, timer]) => timer.delay === delay);
+      timers.delete(id);
+      callback();
+    },
+  };
 }
 
 /** Run the built script in the page and let the player's own failure settle. */
-async function run(script, mode, storages) {
-  const state = page(mode, storages);
+async function run(script, mode, storages, withWorkspace) {
+  const state = page(mode, storages, withWorkspace);
   vm.runInContext(script, state.context, { filename: 'boot.js' });
   await new Promise((resolve) => setImmediate(resolve));
   return state;
@@ -132,10 +169,66 @@ test('the built script mounts the overlay, then removes it when the player fails
   const script = await readFile(BOOT, 'utf8');
   const state = await run(script, 'every');
   assert.equal(state.appended.length, 1, 'one overlay appended to the body');
+  assert.equal(state.canvasRequests, 1);
   assert.equal(state.removed.at(-1), state.appended[0], 'the overlay is removed after the failure');
   assert.equal(state.sessionStorage.getItem(SESSION_KEY), '1');
-  assert.equal(state.localStorage.getItem('dsh-signature-startup-animation.lastPlayedDate'), null, 'every mode records no date');
+  assert.equal(state.localStorage.getItem(DATE_KEY), null, 'every mode records no date');
   assert.equal(vm.runInContext('typeof __DSH_SPLASH_MODE__', state.context), 'undefined', 'the mode global is consumed');
+});
+
+test('waits for workspace mount and a rendering opportunity before opening the Canvas context', async () => {
+  const state = await run(await readFile(BOOT, 'utf8'), 'every', {}, true);
+  assert.equal(state.appended.length, 1);
+  assert.equal(state.canvasRequests, 0);
+  assert.equal(state.observers.size, 1);
+  state.mountWorkspace();
+  state.paint();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.canvasRequests, 0);
+  state.paint();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.canvasRequests, 1);
+  assert.equal(state.removed.at(-1), state.appended[0]);
+  assert.equal(state.timers.size, 0);
+});
+
+test('opens the Canvas after the workspace wait times out', async () => {
+  const state = await run(await readFile(BOOT, 'utf8'), 'every', {}, true);
+  state.fireTimer(2400);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.canvasRequests, 1);
+  assert.equal(state.observers.size, 0);
+  assert.equal(state.removed.at(-1), state.appended[0]);
+});
+
+test('skipping the workspace wait cancels the pending frame and leaves the daily date unset', async () => {
+  const state = await run(await readFile(BOOT, 'utf8'), 'daily', {}, true);
+  state.mountWorkspace();
+  assert.equal(state.frames.size, 1);
+  const key = new Event('keydown', { cancelable: true });
+  state.events.dispatchEvent(key);
+  assert.equal(key.defaultPrevented, true);
+  assert.equal(state.frames.size, 0);
+  assert.equal(state.observers.size, 0);
+  state.fireTimer(300);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.canvasRequests, 0);
+  assert.equal(state.removed.at(-1), state.appended[0]);
+  assert.equal(state.localStorage.getItem(DATE_KEY), null);
+  assert.equal(state.timers.size, 0);
+  const after = new Event('keydown', { cancelable: true });
+  state.events.dispatchEvent(after);
+  assert.equal(after.defaultPrevented, false);
+});
+
+test('the outer watchdog aborts a pending workspace wait', async () => {
+  const state = await run(await readFile(BOOT, 'utf8'), 'every', {}, true);
+  state.fireTimer(12000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.canvasRequests, 0);
+  assert.equal(state.observers.size, 0);
+  assert.equal(state.timers.size, 0);
+  assert.ok(state.removed.includes(state.appended[0]));
 });
 
 test('the built script plays once per window session', async () => {
@@ -152,7 +245,7 @@ test('off mode and a same-day daily launch mount nothing', async () => {
   assert.equal(off.sessionStorage.getItem(SESSION_KEY), null, 'a skipped launch leaves the guard unset');
   const today = await run(script, 'daily');
   assert.equal(today.appended.length, 1, 'the first launch of the day plays');
-  const again = await run(script, 'daily', { local: new Map([['dsh-signature-startup-animation.lastPlayedDate', localDate()]]) });
+  const again = await run(script, 'daily', { local: new Map([[DATE_KEY, localDate()]]) });
   assert.equal(again.appended.length, 0, 'the same local date does not replay');
 });
 
