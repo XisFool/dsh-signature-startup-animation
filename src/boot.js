@@ -13,7 +13,7 @@ import { decide } from './decision.js';
 const SESSION_KEY = 'dsh-signature-startup-animation.played';
 const DATE_KEY = 'dsh-signature-startup-animation.lastPlayedDate';
 const WORKSPACE_WAIT_MS = 2400;
-/** Backstop including the workspace wait, the 8.4 s timeline and the render guard. */
+/** Backstop including the workspace wait, the timeline and the render guard. */
 const WATCHDOG_MS = 12000;
 
 function read(storage, key) {

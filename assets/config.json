@@ -8,13 +8,13 @@
     "highlight": "#DCE4FF"
   },
   "durationMs": {
-    "signature": 3200,
-    "hold": 800,
-    "transition": 1200,
-    "whaleOutline": 1450,
-    "whaleFill": 950,
+    "signature": 2700,
+    "hold": 450,
+    "transition": 1350,
+    "whaleOutline": 950,
+    "whaleFill": 800,
     "whalePulse": 600,
-    "fade": 200,
+    "fade": 350,
     "skipFade": 300,
     "reducedMotion": 700
   },
@@ -26,7 +26,14 @@
     "pulseOpacity": 0.24
   },
   "particles": {
-    "count": 2048,
-    "minimum": 512
+    "count": 1024,
+    "minimum": 512,
+    "radiusScale": 0.85,
+    "motionOffset": true
+  },
+  "whale": {
+    "widthRatio": 0.24,
+    "fillMode": "linear",
+    "pulseMode": "static"
   }
 }
