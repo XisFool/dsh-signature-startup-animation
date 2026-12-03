@@ -439,12 +439,13 @@ test('splitParticleCounts and nestOrder preserve 5/8:3/8 ratio and strict nested
     const sigArt = parseSvgArt(sigXml, /id="signature-/);
     const whaleArt = parseSvgArt(whaleXml);
     const sigLoc = locate(sigArt, config.logicalSize, 0.6);
-    const whaleLoc = locate(whaleArt, config.logicalSize, 0.205);
+    const whaleLoc = locate(whaleArt, config.logicalSize, config.whale?.widthRatio ?? 0.205);
     const signature = { strokes: sigArt.paths.map(d => sampleStroke(d, sigLoc)), bounds: sigLoc.bounds };
     const whale = { strokes: whaleArt.paths[0].match(/M[^M]+/g).map(d => sampleStroke(d, whaleLoc)).filter((_, i) => i !== 2), bounds: whaleLoc.bounds };
 
-    const draw2048 = createParticles(env.document, signature, whale, config);
-    const draw512 = createParticles(env.document, signature, whale, config);
+    const config2048 = { ...config, particles: { ...config.particles, count: 2048 } };
+    const draw2048 = createParticles(env.document, signature, whale, config2048);
+    const draw512 = createParticles(env.document, signature, whale, config2048);
     const ctx = env.document.createElement('canvas').getContext('2d');
     env.drawCalls.length = 0;
     draw2048(ctx, 0.6, 1, { count: 2048 });
@@ -472,28 +473,30 @@ test('mid-transition downgrade fades dropped particles over ~100ms without insta
     const sigArt = parseSvgArt(sigXml, /id="signature-/);
     const whaleArt = parseSvgArt(whaleXml);
     const sigLoc = locate(sigArt, config.logicalSize, 0.6);
-    const whaleLoc = locate(whaleArt, config.logicalSize, 0.205);
+    const whaleLoc = locate(whaleArt, config.logicalSize, config.whale?.widthRatio ?? 0.205);
     const signature = { strokes: sigArt.paths.map(d => sampleStroke(d, sigLoc)), bounds: sigLoc.bounds };
     const whale = { strokes: whaleArt.paths[0].match(/M[^M]+/g).map(d => sampleStroke(d, whaleLoc)).filter((_, i) => i !== 2), bounds: whaleLoc.bounds };
 
     const draw = createParticles(env.document, signature, whale, config);
     const ctx = env.document.createElement('canvas').getContext('2d');
+    const transitionMs = config.durationMs.transition;
+    const baseMs = transitionMs * 0.50;
 
     env.drawCalls.length = 0;
-    draw(ctx, 0.50, 1, { count: 2048 });
-    assert.equal(env.drawCalls.splice(0).length, 2048);
+    draw(ctx, 0.50, 1, { count: config.particles.count });
+    assert.equal(env.drawCalls.splice(0).length, config.particles.count);
 
-    // Trigger downgrade at t = 600ms (progress = 0.50); dropped 1024 particles should still render fading at +32ms and +66ms
-    draw(ctx, 0.50, 1, { count: 1024 });
-    assert.equal(env.drawCalls.splice(0).length, 2048, 'downgrade frame itself fades dropped subset from 100%');
+    // Trigger downgrade to 512 at transition midpoint; dropped particles fade over ~100ms
+    draw(ctx, 0.50, 1, { count: 512 });
+    assert.equal(env.drawCalls.splice(0).length, config.particles.count, 'downgrade frame itself fades dropped subset from 100%');
 
-    draw(ctx, (600 + 50) / 1200, 1, { count: 1024 });
+    draw(ctx, (baseMs + 50) / transitionMs, 1, { count: 512 });
     const midCalls = env.drawCalls.splice(0);
-    assert.ok(midCalls.length > 1024 && midCalls.length <= 2048, 'dropped particles remain partially visible during 100ms fade');
+    assert.ok(midCalls.length > 512 && midCalls.length <= config.particles.count, 'dropped particles remain partially visible during 100ms fade');
 
-    // Attempt to restore quality.count back to 2048: downgrade must never restore
-    draw(ctx, (600 + 110) / 1200, 1, { count: 2048 });
-    assert.equal(env.drawCalls.splice(0).length, 1024, 'expired fading particles are gone and count never restores');
+    // Attempt to restore quality.count back up: downgrade must never restore
+    draw(ctx, (baseMs + 110) / transitionMs, 1, { count: config.particles.count });
+    assert.equal(env.drawCalls.splice(0).length, 512, 'expired fading particles are gone and count never restores');
   } finally {
     env.restore();
   }
@@ -506,7 +509,7 @@ test('particle pairing crossing count on real artwork stays well below baseline 
   const sigArt = parseSvgArt(sigXml, /id="signature-/);
   const whaleArt = parseSvgArt(whaleXml);
   const sigLoc = locate(sigArt, config.logicalSize, 0.6);
-  const whaleLoc = locate(whaleArt, config.logicalSize, 0.205);
+  const whaleLoc = locate(whaleArt, config.logicalSize, config.whale?.widthRatio ?? 0.205);
   const sigStrokes = sigArt.paths.map(d => sampleStroke(d, sigLoc));
   const whaleStrokes = whaleArt.paths[0].match(/M[^M]+/g).map(d => sampleStroke(d, whaleLoc)).filter((_, i) => i !== 2);
 
@@ -555,10 +558,14 @@ test('boundary frames render cleanly without prior frames, and skip during fade 
     assert.ok(layer.style.background, 'inner layer holds initial backdrop synchronously');
 
     // Jump directly to boundary frames (whaleOutline start, whaleFill start, fade midpoint) without prior frames
-    env.stepFrame(5200);
+    const d = defaults.durationMs;
+    const outlineStart = d.signature + d.hold + d.transition;
+    const fillStart = outlineStart + d.whaleOutline;
+    const fadeMid = fillStart + d.whaleFill + d.whalePulse + d.fade / 2;
+    env.stepFrame(outlineStart);
     assert.ok(env.strokeCalls.length > 0, 'whaleOutline start draws outline without prior transition frames');
-    env.stepFrame(6650);
-    env.stepFrame(8300); // midpoint of fade (8200..8400) -> opacity ~ 0.5
+    env.stepFrame(fillStart);
+    env.stepFrame(fadeMid); // midpoint of fade -> opacity ~ 0.5
     const midOpacity = Number(layer.style.opacity);
     assert.ok(midOpacity > 0.1 && midOpacity < 0.9, `expected partial opacity during fade, got ${midOpacity}`);
 
