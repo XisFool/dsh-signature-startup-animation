@@ -96,11 +96,13 @@ function createScene(document, asset, config, reduced) {
  * Play inside a positioned, visible container. Resolves after cleanup for every
  * exit, including an asset or rendering error. onSkip fires at the start of a
  * user skip, onDone receives the outcome after the overlay has been removed.
+ * waitForStart may defer drawing with the overlay mounted and skip available.
  */
-export function playSplash(container, { config, onSkip, onDone, onStart, signal, assets } = {}) {
+export function playSplash(container, { config, onSkip, onDone, onStart, signal, assets, waitForStart } = {}) {
   const document = container.ownerDocument;
   const window = document.defaultView;
   const lifetime = new AbortController();
+  const preparation = new AbortController();
   const { promise, resolve } = Promise.withResolvers();
   const layer = document.createElement('div');
   const canvas = document.createElement('canvas');
@@ -130,6 +132,7 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
     if (finished) return;
     finished = true;
     lifetime.abort();
+    preparation.abort();
     window.cancelAnimationFrame(frame);
     window.clearTimeout(frameTimer);
     window.clearTimeout(timer);
@@ -147,6 +150,7 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
     window.cancelAnimationFrame(frame);
     window.clearTimeout(frameTimer);
     window.clearTimeout(timer);
+    preparation.abort();
     const ms = liveConfig?.durationMs.skipFade ?? assets?.defaults.durationMs.skipFade ?? 300;
     layer.style.transition = `opacity ${ms}ms ease-out`;
     layer.style.opacity = '0';
@@ -165,17 +169,21 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
     window.addEventListener('pointerdown', skip, listener);
     container.append(layer);
     timer = window.setTimeout(() => finish('error', new Error('Splash assets timed out')), ASSET_LOAD_TIMEOUT_MS);
-    const resource = assets ?? await loadAssets(window, lifetime.signal);
+    const resource = assets ?? await loadAssets(window, preparation.signal);
     if (finished || skipping) return;
+    window.clearTimeout(timer);
 
     liveConfig = resolveConfig(resource.defaults, config);
     const { logicalSize, colors } = liveConfig;
     layer.style.background = `radial-gradient(ellipse at center, ${colors.backgroundCenter} 0%, ${colors.background} 74%)`;
+    if (waitForStart) {
+      await waitForStart(preparation.signal);
+      if (finished || skipping) return;
+    }
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D unavailable');
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const scene = createScene(document, resource, liveConfig, reduced);
-    window.clearTimeout(timer);
     timer = window.setTimeout(() => finish('error', new Error('Splash rendering timed out')), scene.duration + 900);
 
     let startTime;

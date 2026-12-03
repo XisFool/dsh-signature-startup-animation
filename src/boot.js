@@ -12,7 +12,8 @@ import { decide } from './decision.js';
 
 const SESSION_KEY = 'dsh-signature-startup-animation.played';
 const DATE_KEY = 'dsh-signature-startup-animation.lastPlayedDate';
-/** Backstop above the player's own limits (8.4 s timeline, +0.9 s render guard). */
+const WORKSPACE_WAIT_MS = 2400;
+/** Backstop including the workspace wait, the 8.4 s timeline and the render guard. */
 const WATCHDOG_MS = 12000;
 
 function read(storage, key) {
@@ -38,6 +39,33 @@ function localDate(date) {
   return `${String(date.getFullYear()).padStart(4, '0')}-${month}-${day}`;
 }
 
+function waitForWorkspace(root, signal) {
+  const window = root.ownerDocument.defaultView;
+  return new Promise(resolve => {
+    let frame;
+    const finish = () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const check = () => {
+      if (!root.querySelector(':scope > :not([data-dsh-boot])')) return;
+      observer.disconnect();
+      // Give the mounted workspace a rendering opportunity before issuing Canvas commands.
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(finish);
+      });
+    };
+    const observer = new window.MutationObserver(check);
+    const timer = window.setTimeout(finish, WORKSPACE_WAIT_MS);
+    signal.addEventListener('abort', finish, { once: true });
+    observer.observe(root, { childList: true });
+    check();
+  });
+}
+
 function start() {
   const mode = globalThis.__DSH_SPLASH_MODE__;
   delete globalThis.__DSH_SPLASH_MODE__;
@@ -49,20 +77,27 @@ function start() {
   // A Host recovery reloads this document without a new application launch.
   write(sessionStorage, SESSION_KEY, '1');
 
+  const lifetime = new AbortController();
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   Object.assign(host.style, {
     position: 'fixed', inset: '0', zIndex: '2147483647', background: defaults.colors.background,
   });
   (document.body ?? document.documentElement).append(host);
-  const watchdog = setTimeout(() => host.remove(), WATCHDOG_MS);
+  const watchdog = setTimeout(() => {
+    host.remove();
+    lifetime.abort();
+  }, WATCHDOG_MS);
   const cleanup = () => {
     clearTimeout(watchdog);
     host.remove();
   };
   try {
+    const workspace = document.getElementById('root');
     playSplash(host, {
       assets: { defaults, signature, whale },
+      signal: lifetime.signal,
+      waitForStart: workspace ? signal => waitForWorkspace(workspace, signal) : undefined,
       onStart() {
         // Saved on the first frame so a play that crosses midnight keeps that date.
         if (decision.recordDate) write(localStorage, DATE_KEY, localDate(new Date()));
