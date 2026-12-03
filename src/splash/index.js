@@ -23,13 +23,19 @@ async function loadAssets(window, signal) {
 function resolveConfig(defaults, overrides) {
   const config = Object.fromEntries(Object.entries(defaults).map(([key, value]) =>
     [key, { ...value, ...overrides?.[key] }]));
+  if (overrides?.whale) config.whale = { ...overrides.whale };
   const nonnegative = value => Number.isFinite(value) && value >= 0;
   if (!['width', 'height'].every(key => Number.isFinite(config.logicalSize[key]) && config.logicalSize[key] > 0)
     || !Object.values(config.durationMs).every(nonnegative)
     || !Object.values(config.glow).every(nonnegative)
     || !Object.values(config.colors).every(color => /^#[\da-f]{6}$/i.test(color))
     || !Number.isSafeInteger(config.particles.count) || !Number.isSafeInteger(config.particles.minimum)
-    || config.particles.minimum < 1 || config.particles.count < config.particles.minimum) {
+    || config.particles.minimum < 1 || config.particles.count < config.particles.minimum
+    || (config.particles.radiusScale !== undefined && (!Number.isFinite(config.particles.radiusScale) || config.particles.radiusScale <= 0))
+    || (config.particles.motionOffset !== undefined && typeof config.particles.motionOffset !== 'boolean')
+    || (config.whale?.widthRatio !== undefined && (!Number.isFinite(config.whale.widthRatio) || config.whale.widthRatio <= 0 || config.whale.widthRatio > 1))
+    || (config.whale?.fillMode !== undefined && config.whale.fillMode !== 'radial' && config.whale.fillMode !== 'linear')
+    || (config.whale?.pulseMode !== undefined && config.whale.pulseMode !== 'static' && config.whale.pulseMode !== 'faint')) {
     throw new Error('Invalid splash configuration');
   }
   return config;
@@ -45,8 +51,9 @@ function createScene(document, asset, config, reduced) {
       quality,
       draw(ctx, elapsed, scale) {
         const progress = elapsed / config.durationMs.reducedMotion;
+        ctx.globalAlpha = progress < 0.34 ? smooth(progress / 0.34) : 1;
         whale.full(ctx, 0, scale, quality, false);
-        return Math.min(smooth(progress / 0.34), smooth((1 - progress) / 0.38));
+        return progress > 0.62 ? smooth((1 - progress) / 0.38) : 1;
       },
     };
   }
@@ -63,7 +70,7 @@ function createScene(document, asset, config, reduced) {
           signature.write(ctx, progress, scale, quality);
           break;
         case 'hold':
-          ctx.globalAlpha = 0.92 + 0.08 * Math.cos(progress * 2 * Math.PI);
+          ctx.globalAlpha = 1;
           signature.hold(ctx, scale, quality);
           break;
         case 'transition': {
@@ -84,9 +91,11 @@ function createScene(document, asset, config, reduced) {
         case 'whaleFill':
           whale.reveal(ctx, progress, scale, quality);
           break;
-        case 'whalePulse':
-          whale.full(ctx, Math.sin(progress * Math.PI) ** 2, scale, quality);
+        case 'whalePulse': {
+          const pulse = config.whale?.pulseMode === 'faint' ? (Math.sin(progress * Math.PI) ** 2) / 3 : 0;
+          whale.full(ctx, pulse, scale, quality);
           break;
+        }
         case 'fade':
           whale.full(ctx, 0, scale, quality);
           return 1 - smooth(progress);
@@ -110,10 +119,11 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
   const { promise, resolve } = Promise.withResolvers();
   const layer = document.createElement('div');
   const canvas = document.createElement('canvas');
+  const initialBackground = config?.colors?.background ?? assets?.defaults?.colors?.background ?? '#0A0A0F';
   layer.setAttribute('aria-hidden', 'true');
   Object.assign(layer.style, {
     position: 'absolute', inset: '0', zIndex: '2147483647', overflow: 'hidden',
-    opacity: '1', pointerEvents: 'auto', touchAction: 'none',
+    background: initialBackground, opacity: '1', pointerEvents: 'auto', touchAction: 'none',
   });
   Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%' });
   layer.append(canvas);
@@ -122,6 +132,7 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
   let timer;
   let finished = false;
   let skipping = false;
+  let currentOpacity = 1;
   let liveConfig;
 
   function notify(callback, outcome) {
@@ -155,10 +166,19 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
     window.clearTimeout(frameTimer);
     window.clearTimeout(timer);
     preparation.abort();
+    if (currentOpacity <= 0.001) {
+      notify(onSkip, { reason: 'skipped' });
+      finish('skipped');
+      return;
+    }
     const ms = liveConfig?.durationMs.skipFade ?? assets?.defaults.durationMs.skipFade ?? 300;
-    layer.style.transition = `opacity ${ms}ms ease-out`;
+    const fadeMs = Math.max(1, Math.round(ms * currentOpacity));
+    layer.style.opacity = String(currentOpacity);
+    void layer.offsetWidth;
+    layer.style.transition = `opacity ${fadeMs}ms ease-out`;
     layer.style.opacity = '0';
-    timer = window.setTimeout(() => finish('skipped'), ms);
+    currentOpacity = 0;
+    timer = window.setTimeout(() => finish('skipped'), fadeMs);
     notify(onSkip, { reason: 'skipped' });
   }
 
@@ -239,7 +259,8 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.setTransform(scale, 0, 0, scale, originX, originY);
         ctx.globalAlpha = 1;
-        layer.style.opacity = String(scene.draw(ctx, elapsed, scale));
+        currentOpacity = scene.draw(ctx, elapsed, scale);
+        layer.style.opacity = String(currentOpacity);
         if (previous === undefined) notify(onStart, { durationMs: scene.duration, reducedMotion: reduced });
         previous = now;
         if (!finished && !skipping) scheduleFrame();

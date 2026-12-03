@@ -19,7 +19,7 @@ export function createSignature(document, artwork, config) {
   let cacheLayers;
 
   function paint(ctx, path, scale, quality) {
-    glowStroke(ctx, path, width, inkGradient(ctx, bounds, config.colors), config, scale, quality);
+    glowStroke(ctx, path, width, inkGradient(ctx, bounds, config.colors), config, scale, quality, { skipLargeBlur: true });
   }
 
   return {

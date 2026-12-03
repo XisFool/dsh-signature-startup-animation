@@ -9,7 +9,7 @@ export function inkGradient(ctx, bounds, colors) {
   return gradient;
 }
 
-export function glowStroke(ctx, path, width, color, config, scale, quality) {
+export function glowStroke(ctx, path, width, color, config, scale, quality, options = {}) {
   const { glow, colors } = config;
   ctx.save();
   ctx.lineCap = 'round';
@@ -18,7 +18,7 @@ export function glowStroke(ctx, path, width, color, config, scale, quality) {
   ctx.strokeStyle = color;
   const opacity = ctx.globalAlpha;
   ctx.shadowColor = colors.brand;
-  if (quality.glowLayers === 2 && glow.largeRadiusPx > 0) {
+  if (!options.skipLargeBlur && quality.glowLayers === 2 && glow.largeRadiusPx > 0) {
     ctx.globalAlpha = opacity * glow.largeOpacity;
     ctx.shadowBlur = glow.largeRadiusPx * scale;
     ctx.stroke(path);

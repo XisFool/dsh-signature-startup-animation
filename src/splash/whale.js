@@ -5,8 +5,10 @@ import { mix, smooth } from './timeline.js';
 const BASE_OUTLINE_ALPHA = 0.58;
 const OUTLINE_END_ALPHA = 0.78;
 
-export function createWhale(_document, artwork, config) {
-  const location = locate(artwork, config.logicalSize, 0.205);
+export function createWhale(document, artwork, config) {
+  const widthRatio = config.whale?.widthRatio ?? 0.205;
+  const fillMode = config.whale?.fillMode ?? 'radial';
+  const location = locate(artwork, config.logicalSize, widthRatio);
   const { bounds } = location;
   const contours = artwork.paths[0].match(/M[^M]+/g);
   if (contours?.length !== 4) throw new Error('Unexpected official whale contours');
@@ -23,6 +25,30 @@ export function createWhale(_document, artwork, config) {
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
   const reach = Math.hypot(bounds.width, bounds.height) * 0.63;
+  const padding = 12 + 3 * config.glow.largeRadiusPx;
+  const tile = {
+    x: bounds.x - padding,
+    y: bounds.y - padding,
+    width: bounds.width + padding * 2,
+    height: bounds.height + padding * 2,
+  };
+  let staticCache;
+  let cacheScale;
+  let cacheLayers;
+  let cacheEye;
+
+  // Directional axis for soft-edge linear body fill.
+  const dirX = 0.96;
+  const dirY = -0.28;
+  const cornerProjs = [
+    bounds.x * dirX + bounds.y * dirY,
+    (bounds.x + bounds.width) * dirX + bounds.y * dirY,
+    bounds.x * dirX + (bounds.y + bounds.height) * dirY,
+    (bounds.x + bounds.width) * dirX + (bounds.y + bounds.height) * dirY,
+  ];
+  const minProj = Math.min(...cornerProjs);
+  const maxProj = Math.max(...cornerProjs);
+  const feather = bounds.width * 0.34;
 
   function drawBaseOutline(ctx, alpha) {
     if (alpha <= 0.001) return;
@@ -34,6 +60,22 @@ export function createWhale(_document, artwork, config) {
     ctx.strokeStyle = colors.light;
     ctx.globalAlpha = alpha;
     ctx.stroke(ink.whole);
+    ctx.restore();
+  }
+
+  function paintStatic(ctx, scale, quality, showEye) {
+    ctx.save();
+    if (quality.glowLayers > 0) {
+      ctx.shadowColor = colors.brand;
+      ctx.shadowBlur = scale * config.glow.smallRadiusPx;
+    }
+    ctx.fillStyle = colors.brand;
+    ctx.fill(fill, 'nonzero');
+    ctx.shadowBlur = 0;
+    if (showEye) {
+      ctx.globalAlpha = 0.64;
+      glowStroke(ctx, eye, width * 0.72, colors.highlight, config, scale, quality);
+    }
     ctx.restore();
   }
 
@@ -69,11 +111,21 @@ export function createWhale(_document, artwork, config) {
     },
     reveal(ctx, progress, scale, quality) {
       if (progress > 0) {
-        const radius = reach * smooth(progress);
-        const light = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
-        light.addColorStop(0, colors.brand);
-        light.addColorStop(0.8, colors.brand);
-        light.addColorStop(1, colors.brand + '00');
+        const p = smooth(progress);
+        let light;
+        if (fillMode === 'linear') {
+          const headProj = minProj + (maxProj - minProj + feather) * p;
+          const tailProj = headProj - feather;
+          light = ctx.createLinearGradient(tailProj * dirX, tailProj * dirY, headProj * dirX, headProj * dirY);
+          light.addColorStop(0, colors.brand);
+          light.addColorStop(1, colors.brand + '00');
+        } else {
+          const radius = reach * p;
+          light = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+          light.addColorStop(0, colors.brand);
+          light.addColorStop(0.8, colors.brand);
+          light.addColorStop(1, colors.brand + '00');
+        }
         ctx.fillStyle = light;
         ctx.fill(fill, 'nonzero');
       }
@@ -94,6 +146,22 @@ export function createWhale(_document, artwork, config) {
       }
     },
     full(ctx, pulse, scale, quality, showEye = true) {
+      if (pulse <= 0) {
+        if (!staticCache || cacheScale !== scale || cacheLayers !== quality.glowLayers || cacheEye !== showEye) {
+          staticCache = document.createElement('canvas');
+          staticCache.width = Math.max(1, Math.ceil(tile.width * scale));
+          staticCache.height = Math.max(1, Math.ceil(tile.height * scale));
+          const cached = staticCache.getContext('2d');
+          if (!cached) throw new Error('Whale cache unavailable');
+          cached.setTransform(scale, 0, 0, scale, -tile.x * scale, -tile.y * scale);
+          paintStatic(cached, scale, quality, showEye);
+          cacheScale = scale;
+          cacheLayers = quality.glowLayers;
+          cacheEye = showEye;
+        }
+        ctx.drawImage(staticCache, tile.x, tile.y, staticCache.width / scale, staticCache.height / scale);
+        return;
+      }
       ctx.save();
       if (quality.glowLayers > 0) {
         ctx.shadowColor = colors.brand;
@@ -102,11 +170,9 @@ export function createWhale(_document, artwork, config) {
       ctx.fillStyle = colors.brand;
       ctx.fill(fill, 'nonzero');
       ctx.shadowBlur = 0;
-      if (pulse > 0) {
-        ctx.globalAlpha = pulse * config.glow.pulseOpacity;
-        ctx.fillStyle = colors.light;
-        ctx.fill(fill, 'nonzero');
-      }
+      ctx.globalAlpha = pulse * config.glow.pulseOpacity;
+      ctx.fillStyle = colors.light;
+      ctx.fill(fill, 'nonzero');
       if (showEye) {
         ctx.globalAlpha = 0.64 + pulse * 0.22;
         glowStroke(ctx, eye, width * 0.72, colors.highlight, config, scale, quality);

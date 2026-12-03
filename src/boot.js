@@ -81,17 +81,21 @@ function start() {
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
   Object.assign(host.style, {
-    position: 'fixed', inset: '0', zIndex: '2147483647', background: defaults.colors.background,
+    position: 'fixed', inset: '0', zIndex: '2147483647',
   });
   (document.body ?? document.documentElement).append(host);
-  const watchdog = setTimeout(() => {
-    host.remove();
-    lifetime.abort();
-  }, WATCHDOG_MS);
+  let cleaned = false;
+  let watchdog;
   const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
     clearTimeout(watchdog);
     host.remove();
   };
+  watchdog = setTimeout(() => {
+    cleanup();
+    lifetime.abort();
+  }, WATCHDOG_MS);
   try {
     const workspace = document.getElementById('root');
     playSplash(host, {
