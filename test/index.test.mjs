@@ -4,6 +4,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { apply, name } from '../src/index.js';
 import { decide, MODES } from '../src/decision.js';
+import { createParticles, nestOrder, pairConverging, splitParticleCounts } from '../src/splash/particles.js';
+import { distribute, locate, sampleStroke } from '../src/splash/paths.js';
+import { playSplash } from '../src/splash/index.js';
 
 const BOOT = new URL('../lib/boot.js', import.meta.url);
 const SESSION_KEY = 'dsh-signature-startup-animation.played';
@@ -268,4 +271,324 @@ test('decide follows the mode, the per-window guard, and the saved date', () => 
   for (const mode of [undefined, null, 'sometimes']) {
     assert.deepEqual(decide(mode, fresh, '2026-12-02'), { play: true, recordDate: false });
   }
+});
+
+/** Mock Canvas 2D + DOM environment capable of driving playSplash and createParticles deterministically. */
+function makeMockEnv() {
+  const timers = new Map();
+  const frames = new Map();
+  const events = new EventTarget();
+  let nextId = 0;
+  let nowMs = 0;
+  const drawCalls = [];
+  const strokeCalls = [];
+
+  class FakePath2D {
+    addPath() {}
+    moveTo() {}
+    lineTo() {}
+  }
+  class FakeDOMMatrix {
+    constructor(values) { this.values = values; }
+  }
+  const origPath2D = globalThis.Path2D;
+  const origDOMMatrix = globalThis.DOMMatrix;
+  globalThis.Path2D = FakePath2D;
+  globalThis.DOMMatrix = FakeDOMMatrix;
+
+  function makeCtx(tag) {
+    const gradient = { addColorStop() {} };
+    return {
+      tag,
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      lineWidth: 1,
+      lineCap: 'butt',
+      lineJoin: 'miter',
+      shadowBlur: 0,
+      shadowColor: '',
+      strokeStyle: '',
+      fillStyle: '',
+      save() {},
+      restore() {},
+      resetTransform() {},
+      setTransform() {},
+      clearRect() {},
+      fillRect() {},
+      fill() {},
+      stroke(path) { strokeCalls.push({ tag, alpha: this.globalAlpha, path }); },
+      createLinearGradient: () => gradient,
+      createRadialGradient: () => gradient,
+      drawImage(img, x, y, w, h) {
+        drawCalls.push({ img, x, y, w, h, alpha: this.globalAlpha });
+      },
+    };
+  }
+
+  function makeElement(tag) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      width: 0,
+      height: 0,
+      clientWidth: 1280,
+      clientHeight: 720,
+      style: {},
+      children: [],
+      removedCount: 0,
+      setAttribute() {},
+      append(...nodes) { this.children.push(...nodes); },
+      remove() { this.removedCount += 1; },
+      getContext() { return makeCtx(tag); },
+    };
+    return el;
+  }
+
+  const window = {
+    performance: { now: () => nowMs },
+    devicePixelRatio: 1,
+    DOMParser: class {
+      parseFromString(xml) {
+        const viewBox = /viewBox="([^"]+)"/.exec(xml)?.[1] ?? '';
+        const paths = [...xml.matchAll(/<path\b([^>]*)>/g)].map(m => ({
+          attrs: m[1],
+          getAttribute: name => (name === 'd' ? /\sd="([^"]+)"/.exec(m[1])?.[1] ?? null : null),
+        }));
+        return {
+          documentElement: {
+            namespaceURI: 'http://www.w3.org/2000/svg',
+            getAttribute: name => (name === 'viewBox' ? viewBox : null),
+            querySelectorAll: selector => paths.filter(p => !selector.includes('signature-') || p.attrs.includes('id="signature-')),
+          },
+        };
+      }
+    },
+    matchMedia: () => ({ matches: false }),
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    setTimeout(callback, delay) { const id = ++nextId; timers.set(id, { callback, delay, fireAt: nowMs + (delay ?? 0) }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    requestAnimationFrame(callback) { const id = ++nextId; frames.set(id, callback); return id; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  };
+  const document = {
+    defaultView: window,
+    createElement(tag) {
+      const el = makeElement(tag);
+      el.ownerDocument = document;
+      return el;
+    },
+  };
+  const container = makeElement('div');
+  container.ownerDocument = document;
+
+  return {
+    container,
+    document,
+    window,
+    events,
+    timers,
+    frames,
+    drawCalls,
+    strokeCalls,
+    setNow(t) { nowMs = t; },
+    stepFrame(t) {
+      nowMs = t;
+      const cbs = [...frames.values()];
+      frames.clear();
+      for (const cb of cbs) cb(t);
+    },
+    fireTimer(delay) {
+      const entry = [...timers].find(([, t]) => t.delay === delay);
+      if (!entry) return false;
+      timers.delete(entry[0]);
+      entry[1].callback();
+      return true;
+    },
+    restore() {
+      globalThis.Path2D = origPath2D;
+      globalThis.DOMMatrix = origDOMMatrix;
+    },
+  };
+}
+
+function parseSvgArt(xml, filterRegex) {
+  const viewBox = /viewBox="([^"]+)"/.exec(xml)[1].trim().split(/[\s,]+/).map(Number);
+  const paths = [];
+  for (const m of xml.matchAll(/<path\b([^>]*)>/g)) {
+    if (filterRegex && !filterRegex.test(m[1])) continue;
+    paths.push(/\sd="([^"]+)"/.exec(m[1])[1]);
+  }
+  return { viewBox, paths };
+}
+
+test('splitParticleCounts and nestOrder preserve 5/8:3/8 ratio and strict nested subsets across downgrades', async () => {
+  assert.deepEqual(splitParticleCounts(2048), { converge: 1280, dissipate: 768 });
+  assert.deepEqual(splitParticleCounts(1024), { converge: 640, dissipate: 384 });
+  assert.deepEqual(splitParticleCounts(512), { converge: 320, dissipate: 192 });
+
+  const items = Array.from({ length: 16 }, (_, i) => i);
+  const nested = nestOrder(items);
+  assert.deepEqual(nested.slice(0, 8).slice().sort((a, b) => a - b), [0, 2, 4, 6, 8, 10, 12, 14]);
+  assert.deepEqual(nested.slice(0, 4).slice().sort((a, b) => a - b), [0, 4, 8, 12]);
+
+  const env = makeMockEnv();
+  try {
+    const config = JSON.parse(await readFile(new URL('../assets/config.json', import.meta.url), 'utf8'));
+    const sigXml = await readFile(new URL('../assets/signature.svg', import.meta.url), 'utf8');
+    const whaleXml = await readFile(new URL('../assets/whale.svg', import.meta.url), 'utf8');
+    const sigArt = parseSvgArt(sigXml, /id="signature-/);
+    const whaleArt = parseSvgArt(whaleXml);
+    const sigLoc = locate(sigArt, config.logicalSize, 0.6);
+    const whaleLoc = locate(whaleArt, config.logicalSize, 0.205);
+    const signature = { strokes: sigArt.paths.map(d => sampleStroke(d, sigLoc)), bounds: sigLoc.bounds };
+    const whale = { strokes: whaleArt.paths[0].match(/M[^M]+/g).map(d => sampleStroke(d, whaleLoc)).filter((_, i) => i !== 2), bounds: whaleLoc.bounds };
+
+    const draw2048 = createParticles(env.document, signature, whale, config);
+    const draw512 = createParticles(env.document, signature, whale, config);
+    const ctx = env.document.createElement('canvas').getContext('2d');
+    env.drawCalls.length = 0;
+    draw2048(ctx, 0.6, 1, { count: 2048 });
+    const calls2048 = env.drawCalls.splice(0);
+    draw512(ctx, 0.6, 1, { count: 512 });
+    const calls512 = env.drawCalls.splice(0);
+
+    assert.equal(calls2048.length, 2048);
+    assert.equal(calls512.length, 512);
+    const coords2048 = new Set(calls2048.map(c => `${c.x.toFixed(4)},${c.y.toFixed(4)}`));
+    for (const c of calls512) {
+      assert.ok(coords2048.has(`${c.x.toFixed(4)},${c.y.toFixed(4)}`), '512 tier particle matches a 2048 tier particle position');
+    }
+  } finally {
+    env.restore();
+  }
+});
+
+test('mid-transition downgrade fades dropped particles over ~100ms without instant vanishing or restoring', async () => {
+  const env = makeMockEnv();
+  try {
+    const config = JSON.parse(await readFile(new URL('../assets/config.json', import.meta.url), 'utf8'));
+    const sigXml = await readFile(new URL('../assets/signature.svg', import.meta.url), 'utf8');
+    const whaleXml = await readFile(new URL('../assets/whale.svg', import.meta.url), 'utf8');
+    const sigArt = parseSvgArt(sigXml, /id="signature-/);
+    const whaleArt = parseSvgArt(whaleXml);
+    const sigLoc = locate(sigArt, config.logicalSize, 0.6);
+    const whaleLoc = locate(whaleArt, config.logicalSize, 0.205);
+    const signature = { strokes: sigArt.paths.map(d => sampleStroke(d, sigLoc)), bounds: sigLoc.bounds };
+    const whale = { strokes: whaleArt.paths[0].match(/M[^M]+/g).map(d => sampleStroke(d, whaleLoc)).filter((_, i) => i !== 2), bounds: whaleLoc.bounds };
+
+    const draw = createParticles(env.document, signature, whale, config);
+    const ctx = env.document.createElement('canvas').getContext('2d');
+
+    env.drawCalls.length = 0;
+    draw(ctx, 0.50, 1, { count: 2048 });
+    assert.equal(env.drawCalls.splice(0).length, 2048);
+
+    // Trigger downgrade at t = 600ms (progress = 0.50); dropped 1024 particles should still render fading at +32ms and +66ms
+    draw(ctx, 0.50, 1, { count: 1024 });
+    assert.equal(env.drawCalls.splice(0).length, 2048, 'downgrade frame itself fades dropped subset from 100%');
+
+    draw(ctx, (600 + 50) / 1200, 1, { count: 1024 });
+    const midCalls = env.drawCalls.splice(0);
+    assert.ok(midCalls.length > 1024 && midCalls.length <= 2048, 'dropped particles remain partially visible during 100ms fade');
+
+    // Attempt to restore quality.count back to 2048: downgrade must never restore
+    draw(ctx, (600 + 110) / 1200, 1, { count: 2048 });
+    assert.equal(env.drawCalls.splice(0).length, 1024, 'expired fading particles are gone and count never restores');
+  } finally {
+    env.restore();
+  }
+});
+
+test('particle pairing crossing count on real artwork stays well below baseline and threshold', async () => {
+  const config = JSON.parse(await readFile(new URL('../assets/config.json', import.meta.url), 'utf8'));
+  const sigXml = await readFile(new URL('../assets/signature.svg', import.meta.url), 'utf8');
+  const whaleXml = await readFile(new URL('../assets/whale.svg', import.meta.url), 'utf8');
+  const sigArt = parseSvgArt(sigXml, /id="signature-/);
+  const whaleArt = parseSvgArt(whaleXml);
+  const sigLoc = locate(sigArt, config.logicalSize, 0.6);
+  const whaleLoc = locate(whaleArt, config.logicalSize, 0.205);
+  const sigStrokes = sigArt.paths.map(d => sampleStroke(d, sigLoc));
+  const whaleStrokes = whaleArt.paths[0].match(/M[^M]+/g).map(d => sampleStroke(d, whaleLoc)).filter((_, i) => i !== 2);
+
+  const { converge } = splitParticleCounts(2048);
+  const paired = pairConverging(
+    distribute(sigStrokes, converge),
+    distribute(whaleStrokes, converge),
+    { x: whaleLoc.bounds.x + whaleLoc.bounds.width / 2, y: whaleLoc.bounds.y + whaleLoc.bounds.height / 2 },
+  );
+  let crossings = 0;
+  for (let i = 0; i < paired.length; i += 1) {
+    const a = paired[i].source, b = paired[i].target;
+    const ax0 = Math.min(a.x, b.x), ax1 = Math.max(a.x, b.x);
+    const ay0 = Math.min(a.y, b.y), ay1 = Math.max(a.y, b.y);
+    const dx1 = b.x - a.x, dy1 = b.y - a.y;
+    for (let j = i + 1; j < paired.length; j += 1) {
+      const c = paired[j].source, d = paired[j].target;
+      if (Math.max(c.x, d.x) < ax0 || Math.min(c.x, d.x) > ax1 || Math.max(c.y, d.y) < ay0 || Math.min(c.y, d.y) > ay1) continue;
+      const dx2 = d.x - c.x, dy2 = d.y - c.y;
+      const denom = dx1 * dy2 - dy1 * dx2;
+      if (Math.abs(denom) < 1e-9) continue;
+      const t = ((c.x - a.x) * dy2 - (c.y - a.y) * dx2) / denom;
+      const u = ((c.x - a.x) * dy1 - (c.y - a.y) * dx1) / denom;
+      if (t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6) crossings += 1;
+    }
+  }
+  assert.ok(crossings <= 65000, `expected crossings <= 65000, got ${crossings}`);
+});
+
+test('boundary frames render cleanly without prior frames, and skip during fade decreases opacity monotonically with single cleanup', async () => {
+  const env = makeMockEnv();
+  try {
+    const defaults = JSON.parse(await readFile(new URL('../assets/config.json', import.meta.url), 'utf8'));
+    const signature = await readFile(new URL('../assets/signature.svg', import.meta.url), 'utf8');
+    const whale = await readFile(new URL('../assets/whale.svg', import.meta.url), 'utf8');
+    let doneCount = 0;
+    let skipCount = 0;
+
+    const donePromise = playSplash(env.container, {
+      assets: { defaults, signature, whale },
+      onSkip: () => { skipCount += 1; },
+      onDone: () => { doneCount += 1; },
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    const layer = env.container.children[0];
+    assert.ok(layer.style.background, 'inner layer holds initial backdrop synchronously');
+
+    // Jump directly to boundary frames (whaleOutline start, whaleFill start, fade midpoint) without prior frames
+    env.stepFrame(5200);
+    assert.ok(env.strokeCalls.length > 0, 'whaleOutline start draws outline without prior transition frames');
+    env.stepFrame(6650);
+    env.stepFrame(8300); // midpoint of fade (8200..8400) -> opacity ~ 0.5
+    const midOpacity = Number(layer.style.opacity);
+    assert.ok(midOpacity > 0.1 && midOpacity < 0.9, `expected partial opacity during fade, got ${midOpacity}`);
+
+    // Skip mid-fade and press again: opacity must not jump back to 1, must finish to 0 and clean up once
+    const firstKey = new Event('keydown', { cancelable: true });
+    env.events.dispatchEvent(firstKey);
+    const secondKey = new Event('keydown', { cancelable: true });
+    env.events.dispatchEvent(secondKey);
+    assert.equal(skipCount, 1);
+    assert.ok(Number(layer.style.opacity) <= midOpacity, 'opacity must not reset to 1 on skip during fade');
+
+    const skipDelay = [...env.timers.values()][0].delay;
+    assert.ok(skipDelay > 0 && skipDelay < 300, `scaled skip fade duration expected, got ${skipDelay}`);
+    env.fireTimer(skipDelay);
+    const outcome = await donePromise;
+    assert.equal(outcome.reason, 'skipped');
+    assert.equal(doneCount, 1);
+    assert.equal(layer.removedCount, 1);
+    assert.equal(env.timers.size, 0);
+  } finally {
+    env.restore();
+  }
+});
+
+test('boot script keeps outer host transparent and runs idempotent cleanup when watchdog races', async () => {
+  const script = await readFile(BOOT, 'utf8');
+  const state = await run(script, 'every', {}, true);
+  const host = state.appended[0];
+  assert.equal(host.style.background, undefined, 'outer host remains transparent so inner layer fades out cleanly');
+  state.fireTimer(12000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.removed.filter(node => node === host).length, 1, 'host is removed exactly once');
 });
