@@ -168,6 +168,18 @@ export function createInk(strokes, liftRatio) {
       }
       return { path };
     },
+    cursorAt(progress) {
+      let remaining = duration * progress;
+      for (const stroke of strokes) {
+        if (remaining < 0) return {};
+        if (remaining < stroke.cost) {
+          const index = timeToIndex(stroke, remaining / stroke.cost);
+          return { head: pointAt(stroke, index), stroke, index };
+        }
+        remaining -= stroke.cost + lift;
+      }
+      return {};
+    },
   };
 }
 

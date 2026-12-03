@@ -49,6 +49,7 @@ export function createParticles(document, signature, whale, config) {
   return (ctx, progress, opacity, quality) => {
     const scatter = 1 - (1 - clamp(progress / 0.66)) ** 2;
     const drip = smooth(progress / 0.16);
+    if (opacity <= 0.001 || drip <= 0.001) return;
     const keep = Math.min(count, quality.count);
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
@@ -63,8 +64,10 @@ export function createParticles(document, signature, whale, config) {
         y = mix(y, p.target.y, converge);
         alpha = mix(p.alpha * (1 - 0.54 * scatter), p.alpha * 0.53, converge);
       }
+      const effectiveAlpha = drip * alpha * opacity;
+      if (effectiveAlpha <= 0.001) continue;
       const radius = p.radius * (1 + 0.45 * scatter);
-      ctx.globalAlpha = drip * alpha * opacity;
+      ctx.globalAlpha = effectiveAlpha;
       ctx.drawImage(p.sprite, x - radius, y - radius, radius * 2, radius * 2);
     }
     ctx.restore();

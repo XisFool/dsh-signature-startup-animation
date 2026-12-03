@@ -1,8 +1,11 @@
 import { createInk, locate, sampleStroke, strokePath } from './paths.js';
-import { drawTip, glowStroke, inkGradient } from './glow.js';
-import { smooth } from './timeline.js';
+import { drawTip, glowStroke } from './glow.js';
+import { mix, smooth } from './timeline.js';
 
-export function createWhale(artwork, config) {
+const BASE_OUTLINE_ALPHA = 0.58;
+const OUTLINE_END_ALPHA = 0.78;
+
+export function createWhale(_document, artwork, config) {
   const location = locate(artwork, config.logicalSize, 0.205);
   const { bounds } = location;
   const contours = artwork.paths[0].match(/M[^M]+/g);
@@ -20,12 +23,49 @@ export function createWhale(artwork, config) {
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
   const reach = Math.hypot(bounds.width, bounds.height) * 0.63;
+
+  function drawBaseOutline(ctx, alpha) {
+    if (alpha <= 0.001) return;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = width;
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = colors.light;
+    ctx.globalAlpha = alpha;
+    ctx.stroke(ink.whole);
+    ctx.restore();
+  }
+
   return {
     strokes,
-    outline(ctx, progress, scale, quality) {
-      const frame = ink.at(progress);
-      glowStroke(ctx, frame.path, width, inkGradient(ctx, bounds, colors), config, scale, quality);
-      drawTip(ctx, frame, width, colors);
+    bounds,
+    baseOutlineAlpha: BASE_OUTLINE_ALPHA,
+    baseOutline: drawBaseOutline,
+    outline(ctx, progress, _scale, _quality) {
+      const baseAlpha = mix(BASE_OUTLINE_ALPHA, OUTLINE_END_ALPHA, smooth(progress));
+      drawBaseOutline(ctx, baseAlpha);
+      const env = smooth(progress / 0.08) * smooth((1 - progress) / 0.12);
+      if (env <= 0.001) return;
+      const cursor = ink.cursorAt(progress);
+      if (!cursor.head) return;
+      const { stroke, index } = cursor;
+      const span = Math.max(8, (stroke.points.length - 1) * 0.14);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let section = 0; section < 6; section += 1) {
+        const from = Math.max(0, index - span * (6 - section) / 6);
+        const to = Math.max(0, index - span * (5 - section) / 6);
+        if (from === to) continue;
+        ctx.strokeStyle = section >= 3 ? colors.highlight : colors.light;
+        ctx.globalAlpha = env * (0.14 + section * 0.13);
+        ctx.lineWidth = width * (1.02 + section * 0.08);
+        ctx.stroke(strokePath(stroke, from, to));
+      }
+      ctx.globalAlpha = env * 0.9;
+      drawTip(ctx, cursor, width, colors);
+      ctx.restore();
     },
     reveal(ctx, progress, scale, quality) {
       if (progress > 0) {
@@ -37,12 +77,21 @@ export function createWhale(artwork, config) {
         ctx.fillStyle = light;
         ctx.fill(fill, 'nonzero');
       }
-      ctx.save();
-      ctx.globalAlpha = 1 - 0.76 * progress;
-      glowStroke(ctx, ink.whole, width, colors.light, config, scale, quality);
-      ctx.globalAlpha = 0.8 * smooth((progress - 0.8) / 0.2);
-      glowStroke(ctx, eye, width * 0.72, colors.highlight, config, scale, quality);
-      ctx.restore();
+      const glowMix = smooth(progress / 0.18);
+      const outlineFade = 1 - 0.76 * progress;
+      drawBaseOutline(ctx, OUTLINE_END_ALPHA * outlineFade * (1 - glowMix));
+      if (glowMix > 0.001) {
+        ctx.save();
+        ctx.globalAlpha = outlineFade * glowMix;
+        glowStroke(ctx, ink.whole, width, colors.light, config, scale, quality);
+        ctx.restore();
+      }
+      if (progress > 0.8) {
+        ctx.save();
+        ctx.globalAlpha = 0.8 * smooth((progress - 0.8) / 0.2);
+        glowStroke(ctx, eye, width * 0.72, colors.highlight, config, scale, quality);
+        ctx.restore();
+      }
     },
     full(ctx, pulse, scale, quality, showEye = true) {
       ctx.save();

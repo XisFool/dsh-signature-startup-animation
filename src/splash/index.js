@@ -37,7 +37,7 @@ function resolveConfig(defaults, overrides) {
 
 function createScene(document, asset, config, reduced) {
   const window = document.defaultView;
-  const whale = createWhale(readArtwork(window, asset.whale, 'path'), config);
+  const whale = createWhale(document, readArtwork(window, asset.whale, 'path'), config);
   const quality = createQuality(config.particles);
   if (reduced) {
     return {
@@ -66,15 +66,19 @@ function createScene(document, asset, config, reduced) {
           ctx.globalAlpha = 0.92 + 0.08 * Math.cos(progress * 2 * Math.PI);
           signature.hold(ctx, scale, quality);
           break;
-        case 'transition':
+        case 'transition': {
           ctx.globalAlpha = 1 - smooth(progress / 0.48);
           if (ctx.globalAlpha > 0) signature.hold(ctx, scale, quality);
           particles ??= createParticles(document, signature, whale, config);
-          ctx.globalAlpha = 1;
-          particles(ctx, progress, 1, quality);
+          const handoff = smooth((progress - 0.80) / 0.20);
+          if (handoff > 0.001) whale.baseOutline(ctx, handoff * whale.baseOutlineAlpha);
+          if (1 - handoff > 0.001) {
+            ctx.globalAlpha = 1;
+            particles(ctx, progress, 1 - handoff, quality);
+          }
           break;
+        }
         case 'whaleOutline':
-          if (particles && progress < 0.20) particles(ctx, 1, 1 - smooth(progress / 0.20), quality);
           whale.outline(ctx, progress, scale, quality);
           break;
         case 'whaleFill':
