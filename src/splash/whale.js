@@ -1,5 +1,5 @@
 import { createInk, locate, sampleStroke, strokePath } from './paths.js';
-import { drawTip, glowStroke } from './glow.js';
+import { drawTip, flare, glowStroke } from './glow.js';
 import { mix, smooth } from './timeline.js';
 
 const BASE_OUTLINE_ALPHA = 0.58;
@@ -16,6 +16,10 @@ export function createWhale(document, artwork, config) {
   const paths = contours.map(d => sampleStroke(d, location));
   const strokes = paths.filter((_, index) => index !== 2);
   const eye = strokePath(paths[2]);
+  const eyeRim = paths[2].points;
+  const opposite = eyeRim[Math.floor(eyeRim.length / 2)];
+  const eyeX = (eyeRim[0].x + opposite.x) / 2;
+  const eyeY = (eyeRim[0].y + opposite.y) / 2;
   const ink = createInk(strokes, 0.012);
   const fill = new Path2D();
   fill.addPath(new Path2D(artwork.paths[0]),
@@ -49,6 +53,18 @@ export function createWhale(document, artwork, config) {
   const minProj = Math.min(...cornerProjs);
   const maxProj = Math.max(...cornerProjs);
   const feather = bounds.width * 0.34;
+
+  function caption(ctx, opacity) {
+    if (opacity <= 0.001) return;
+    ctx.save();
+    ctx.globalAlpha = opacity * 0.9;
+    ctx.fillStyle = colors.highlight;
+    ctx.font = '500 24px "Segoe UI", sans-serif';
+    ctx.letterSpacing = '8px';
+    ctx.textAlign = 'center';
+    ctx.fillText('DEEPSEEK HARNESS', cx + 4, cy + bounds.height * 0.5 + 84 - opacity * 14);
+    ctx.restore();
+  }
 
   function drawBaseOutline(ctx, alpha) {
     if (alpha <= 0.001) return;
@@ -110,6 +126,7 @@ export function createWhale(document, artwork, config) {
       ctx.restore();
     },
     reveal(ctx, progress, scale, quality) {
+      caption(ctx, smooth((progress - 0.33) / 0.67));
       if (progress > 0) {
         const p = smooth(progress);
         let light;
@@ -118,6 +135,9 @@ export function createWhale(document, artwork, config) {
           const tailProj = headProj - feather;
           light = ctx.createLinearGradient(tailProj * dirX, tailProj * dirY, headProj * dirX, headProj * dirY);
           light.addColorStop(0, colors.brand);
+          light.addColorStop(0.45, '#438bff');
+          light.addColorStop(0.76, colors.light);
+          light.addColorStop(0.84, colors.highlight);
           light.addColorStop(1, colors.brand + '00');
         } else {
           const radius = reach * p;
@@ -129,13 +149,11 @@ export function createWhale(document, artwork, config) {
         ctx.fillStyle = light;
         ctx.fill(fill, 'nonzero');
       }
-      const glowMix = smooth(progress / 0.18);
-      const outlineFade = 1 - 0.76 * progress;
-      drawBaseOutline(ctx, OUTLINE_END_ALPHA * outlineFade * (1 - glowMix));
-      if (glowMix > 0.001) {
+      drawBaseOutline(ctx, OUTLINE_END_ALPHA * (1 - smooth(progress)));
+      if (progress > 0.52 && progress < 1) {
         ctx.save();
-        ctx.globalAlpha = outlineFade * glowMix;
-        glowStroke(ctx, ink.whole, width, colors.light, config, scale, quality);
+        ctx.globalAlpha = Math.sin((progress - 0.52) / 0.48 * Math.PI) ** 2;
+        flare(ctx, eyeX, eyeY, 42, colors);
         ctx.restore();
       }
       if (progress > 0.8) {
@@ -146,6 +164,7 @@ export function createWhale(document, artwork, config) {
       }
     },
     full(ctx, pulse, scale, quality, showEye = true) {
+      if (showEye) caption(ctx, 1);
       if (pulse <= 0) {
         if (!staticCache || cacheScale !== scale || cacheLayers !== quality.glowLayers || cacheEye !== showEye) {
           staticCache = document.createElement('canvas');

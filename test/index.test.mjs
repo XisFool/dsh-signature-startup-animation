@@ -282,11 +282,13 @@ function makeMockEnv() {
   let nowMs = 0;
   const drawCalls = [];
   const strokeCalls = [];
+  const clears = [];
 
   class FakePath2D {
     addPath() {}
     moveTo() {}
     lineTo() {}
+    bezierCurveTo() {}
   }
   class FakeDOMMatrix {
     constructor(values) { this.values = values; }
@@ -313,13 +315,17 @@ function makeMockEnv() {
       restore() {},
       resetTransform() {},
       setTransform() {},
-      clearRect() {},
-      fillRect() {},
+      translate() {},
+      scale() {},
+      fillText() {},
+      clearRect(...rect) { clears.push(rect); },
+      fillRect(x, y, w, h) { drawCalls.push({ x, y, w, h, alpha: this.globalAlpha }); },
       fill() {},
       stroke(path) { strokeCalls.push({ tag, alpha: this.globalAlpha, path }); },
       createLinearGradient: () => gradient,
       createRadialGradient: () => gradient,
-      drawImage(img, x, y, w, h) {
+      drawImage(img, ...args) {
+        const [x, y, w, h] = args.slice(-4);
         drawCalls.push({ img, x, y, w, h, alpha: this.globalAlpha });
       },
     };
@@ -390,6 +396,7 @@ function makeMockEnv() {
     frames,
     drawCalls,
     strokeCalls,
+    clears,
     setNow(t) { nowMs = t; },
     stepFrame(t) {
       nowMs = t;
@@ -537,6 +544,83 @@ test('particle pairing crossing count on real artwork stays well below baseline 
     }
   }
   assert.ok(crossings <= 65000, `expected crossings <= 65000, got ${crossings}`);
+});
+
+async function withPlayer(run, reduced = false) {
+  const env = makeMockEnv();
+  try {
+    const defaults = JSON.parse(await readFile(new URL('../assets/config.json', import.meta.url), 'utf8'));
+    const signature = await readFile(new URL('../assets/signature.svg', import.meta.url), 'utf8');
+    const whale = await readFile(new URL('../assets/whale.svg', import.meta.url), 'utf8');
+    env.window.matchMedia = () => ({ matches: reduced });
+    const done = playSplash(env.container, { assets: { defaults, signature, whale } });
+    await run(env, env.container.children[0], defaults.durationMs);
+    env.stepFrame(8000);
+    assert.equal((await done).reason, 'played');
+    assert.equal(env.frames.size, 0);
+    assert.equal(env.timers.size, 0);
+  } finally {
+    env.restore();
+  }
+}
+
+test('the two visible canvases stay within the pixel budget at 4K and after a portrait resize', async () => {
+  await withPlayer((env, layer) => {
+    const [ink, sea] = layer.children;
+    env.window.devicePixelRatio = 3;
+    for (const [width, height, time] of [[3840, 2160, 2800], [420, 780, 3800]]) {
+      layer.clientWidth = width;
+      layer.clientHeight = height;
+      env.stepFrame(time);
+      assert.ok(ink.width > 0 && ink.width <= 1600 && ink.height > 0 && ink.height <= 880);
+      assert.ok(sea.width > 0 && sea.width <= 1280 && sea.height > 0 && sea.height <= 840);
+      assert.ok(parseFloat(ink.style.width) <= width && parseFloat(ink.style.height) <= height);
+    }
+  });
+});
+
+test('hold and fade retain the artwork, with independent sea updates and resize invalidation', async () => {
+  await withPlayer((env, layer, d) => {
+    env.stepFrame(d.signature);
+    env.clears.length = 0;
+    env.stepFrame(d.signature + 11);
+    assert.equal(env.clears.length, 0);
+    env.stepFrame(d.signature + 34);
+    assert.equal(env.clears.length, 1);
+    assert.ok(env.clears[0][1] > 0, 'the sky stays intact');
+    layer.clientWidth = 720;
+    env.stepFrame(d.signature + 40);
+    assert.ok(env.clears.some(rect => rect[1] === 0), 'redraw ink after a resize');
+    const pulse = d.signature + d.hold + d.transition + d.whaleOutline + d.whaleFill;
+    env.stepFrame(pulse);
+    env.clears.length = 0;
+    env.stepFrame(pulse + d.whalePulse + d.fade / 2);
+    assert.equal(Number(layer.style.opacity), 0.5);
+    assert.ok(env.clears.every(rect => rect[1] > 0), 'fade only changes layer opacity and water');
+  });
+});
+
+test('reduced motion draws only the centered whale and never initializes the sea', async () => {
+  await withPlayer((env, layer, d) => {
+    assert.equal(layer.children.length, 1);
+    assert.equal(layer.children[0].style.top, '50%');
+    env.stepFrame(d.reducedMotion * 0.81);
+    assert.ok(Math.abs(Number(layer.style.opacity) - 0.5) < 0.001);
+    env.stepFrame(d.reducedMotion);
+    assert.equal(layer.removedCount, 1);
+  }, true);
+});
+
+test('a stalled animation frame has a timer fallback and leaves no callback after playback', async () => {
+  await withPlayer((env, layer) => {
+    env.setNow(3620);
+    assert.ok(env.fireTimer(34));
+    assert.equal(env.frames.size, 1);
+    assert.equal(layer.removedCount, 0);
+    env.setNow(7200);
+    assert.ok(env.fireTimer(34));
+    assert.equal(layer.removedCount, 1);
+  });
 });
 
 test('boundary frames render cleanly without prior frames, and skip during fade decreases opacity monotonically with single cleanup', async () => {

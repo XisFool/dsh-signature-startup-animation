@@ -1,11 +1,11 @@
 {
   "logicalSize": { "width": 1920, "height": 1080 },
   "colors": {
-    "background": "#0A0A0F",
-    "backgroundCenter": "#10121D",
+    "background": "#01030C",
+    "backgroundCenter": "#0B2461",
     "brand": "#4D6BFE",
-    "light": "#8197FF",
-    "highlight": "#DCE4FF"
+    "light": "#80DFFF",
+    "highlight": "#F3FBFF"
   },
   "durationMs": {
     "signature": 2700,

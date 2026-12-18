@@ -1,7 +1,7 @@
 {
   "name": "dsh-signature-startup-animation",
-  "version": "0.1.0",
-  "description": "DeepSeek Harness 桌面版启动动画：手写舒展签名汇聚成鲸鱼",
+  "version": "0.2.0",
+  "description": "潮汐 · DeepSeek Harness 桌面版签名启动动画",
   "type": "module",
   "main": "./src/index.js",
   "icon": "./icon.svg",

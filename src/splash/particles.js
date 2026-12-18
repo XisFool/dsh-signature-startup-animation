@@ -13,18 +13,22 @@ function randomSequence() {
   };
 }
 
-function makeSprite(document, color) {
+function makeSprites(document, colors) {
   const image = document.createElement('canvas');
-  image.width = image.height = 32;
+  image.width = colors.length * 32;
+  image.height = 32;
   const ctx = image.getContext('2d');
   if (!ctx) throw new Error('Particle cache unavailable');
-  const glow = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
-  glow.addColorStop(0, color);
-  glow.addColorStop(0.24, color);
-  glow.addColorStop(0.54, color + '66');
-  glow.addColorStop(1, color + '00');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 32, 32);
+  colors.forEach((color, i) => {
+    const x = 16 + i * 32;
+    const glow = ctx.createRadialGradient(x, 16, 0, x, 16, 16);
+    glow.addColorStop(0, '#ffffff');
+    glow.addColorStop(0.25, color);
+    glow.addColorStop(0.54, color + '66');
+    glow.addColorStop(1, color + '00');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - 16, 0, 32, 32);
+  });
   return image;
 }
 
@@ -72,26 +76,26 @@ export function createParticles(document, signature, whale, config) {
   };
   const paired = pairConverging(convergeSources, convergeTargets, center);
   const random = randomSequence();
-  const colors = [config.colors.brand, config.colors.light, config.colors.highlight];
-  const sprites = colors.map(color => makeSprite(document, color));
+  const colors = ['#799eff', config.colors.light, config.colors.highlight];
+  const sprites = makeSprites(document, colors);
   const { x: sigX, width: sigWidth } = signature.bounds;
-  const colorFor = point => sprites[Math.min(2, Math.floor(clamp((point.x - sigX) / sigWidth) * 3))];
+  const colorFor = point => Math.min(2, Math.floor(clamp((point.x - sigX) / sigWidth) * 3));
 
   const rawConverge = paired.map(({ source, target }) => {
-    const dx = 20 + (random() - 0.40) * 160;
-    const dy = -35 + (random() - 0.55) * 122;
+    const dx = (random() - 0.5) * 95;
+    const dy = (random() - 0.5) * 100;
     const delay = random() * 0.17;
     const radius = (1.6 + random() * 3.3) * radiusScale;
     const alpha = 0.27 + random() * 0.65;
-    const lateral = (random() - 0.5) * 38;
+    const lateral = (random() - 0.5) * 100;
     return { source, target, sprite: colorFor(source), dx, dy, delay, radius, alpha, u: source.u, lateral };
   });
   const rawDissipate = dissipateSources.map((source, index) => ({
     source,
     target: undefined,
     sprite: colorFor(source),
-    dx: 20 + (random() - 0.40) * 160,
-    dy: -35 + (random() - 0.55) * 122,
+    dx: (random() - 0.5) * 370,
+    dy: (random() - 0.55) * 460,
     delay: random() * 0.17,
     radius: (1.6 + random() * 3.3) * radiusScale,
     alpha: 0.27 + random() * 0.65,
@@ -121,25 +125,31 @@ export function createParticles(document, signature, whale, config) {
         } else {
           converge = smooth((progress - 0.26 - p.delay) / (0.74 - p.delay));
         }
-        let mx = mix(x, p.target.x, converge);
-        let my = mix(y, p.target.y, converge);
+        // Swing the two ends of the signature around opposite sides of
+        // the mark. The offset vanishes at both endpoints.
         if (motionOffset) {
-          const vx = p.target.x - x;
-          const vy = p.target.y - y;
-          const len = Math.hypot(vx, vy) || 1;
-          const arc = Math.sin(converge * Math.PI) * p.lateral;
-          mx += (-vy / len) * arc;
-          my += (vx / len) * arc;
+          const sweep = smooth((progress - p.delay) / 0.68);
+          const arm = (x - center.x) / sigWidth;
+          y += sweep * (arm * 545 + p.lateral);
+          x += sweep * (center.y - y) * 0.42;
         }
-        x = mx;
-        y = my;
-        alpha = mix(p.alpha * (1 - 0.54 * scatter), p.alpha * 0.53, converge);
+        x = mix(x, p.target.x, converge);
+        y = mix(y, p.target.y, converge);
+        alpha = mix(p.alpha * (1 - 0.15 * scatter), p.alpha * 0.92, converge);
       }
       const effectiveAlpha = drip * alpha * opacity * fade;
       if (effectiveAlpha <= 0.001) continue;
-      const radius = p.radius * (1 + 0.45 * scatter);
+      const radius = p.radius * (1 + 0.65 * scatter);
       ctx.globalAlpha = effectiveAlpha;
-      ctx.drawImage(p.sprite, x - radius, y - radius, radius * 2, radius * 2);
+      // Tiny grains have no visible halo at this scale. Keep texture reads
+      // for the brighter, defocused points in front of them.
+      if (p.radius > 4.3 * radiusScale) {
+        ctx.drawImage(sprites, p.sprite * 32, 0, 32, 32, x - radius, y - radius, radius * 2, radius * 2);
+      } else {
+        const size = radius * 0.78;
+        ctx.fillStyle = colors[p.sprite];
+        ctx.fillRect(x - size / 2, y - size / 2, size, size);
+      }
     }
   }
 
@@ -169,7 +179,6 @@ export function createParticles(document, signature, whale, config) {
     if (opacity <= 0.001 || drip <= 0.001) return;
     const activeCounts = splitParticleCounts(activeKeep);
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
     drawRange(ctx, convergeParticles, 0, activeCounts.converge, progress, scatter, drip, opacity, 1);
     drawRange(ctx, dissipateParticles, 0, activeCounts.dissipate, progress, scatter, drip, opacity, 1);
     for (let i = 0; i < fadingRanges.length; i += 1) {

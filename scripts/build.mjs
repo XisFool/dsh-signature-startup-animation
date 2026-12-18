@@ -28,15 +28,28 @@ await writeFile(new URL('lib/preview.html', root), `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>DeepSeek Harness 启动动画预览</title>
+  <title>潮汐 · DeepSeek Harness 启动动画预览</title>
   <style>
-    html, body { height: 100%; margin: 0; background: #0a0a0f }
-    #replay { position: fixed; left: 16px; bottom: 16px; z-index: 1; cursor: pointer; font: 15px/1.6 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: #f3f4ff; background: #263470; border: 1px solid #536dde; border-radius: 10px; padding: 9px 18px }
-    #replay:hover { background: #31448e }
+    body { min-height: 100dvh; margin: 0; display: grid; place-items: center; color: #eaf7ff;
+      background: radial-gradient(ellipse at 50% 110%, #103778, #050d24 49%, #01030c 82%);
+      font: 14px "Segoe UI", "Microsoft YaHei UI", sans-serif; text-align: center }
+    h1 { margin: 0 0 14px; font: 400 42px/1.15 "STSong", "SimSun", serif; letter-spacing: .35em; padding-left: .35em }
+    p { margin: 0 0 40px; font-size: 11px; letter-spacing: .34em; padding-left: .34em; color: #9dbfff }
+    #replay { display: inline-flex; align-items: center; gap: 10px; font: inherit; color: inherit;
+      cursor: pointer; background: #82acff12; border: 1px solid #8cbaff66; border-radius: 32px; padding: 11px 24px }
+    #replay:hover, #replay:focus-visible { background: #619bff30; border-color: #a3dcff }
   </style>
 </head>
 <body>
-  <button id="replay" type="button">重播动画</button>
+  <main>
+    <h1>潮汐</h1>
+    <p>DEEPSEEK HARNESS</p>
+    <button id="replay" type="button">
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 4v6h6 M3 10a9 9 0 1 1 1.2 7"/>
+      </svg>重播动画
+    </button>
+  </main>
   <script>globalThis.__DSH_SPLASH_MODE__ = 'every';</script>
   <script>
 ${script}

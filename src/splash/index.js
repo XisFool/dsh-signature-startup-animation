@@ -2,6 +2,7 @@ import { readArtwork } from './paths.js';
 import { createSignature } from './signature.js';
 import { createWhale } from './whale.js';
 import { createParticles } from './particles.js';
+import { createTide, wake } from './tide.js';
 import { createQuality, createTimeline, smooth } from './timeline.js';
 
 const ASSET_LOAD_TIMEOUT_MS = 2400;
@@ -45,11 +46,13 @@ function createScene(document, asset, config, reduced) {
   const window = document.defaultView;
   const whale = createWhale(document, readArtwork(window, asset.whale, 'path'), config);
   const quality = createQuality(config.particles);
+  const { width, height } = config.logicalSize;
   if (reduced) {
     return {
       duration: config.durationMs.reducedMotion,
       quality,
       draw(ctx, elapsed, scale) {
+        ctx.clearRect(0, 0, width, height);
         const progress = elapsed / config.durationMs.reducedMotion;
         ctx.globalAlpha = progress < 0.34 ? smooth(progress / 0.34) : 1;
         whale.full(ctx, 0, scale, quality, false);
@@ -59,15 +62,26 @@ function createScene(document, asset, config, reduced) {
   }
   const signature = createSignature(document, readArtwork(window, asset.signature, 'path[id^="signature-"]'), config);
   let particles;
+  let retained;
   const timeline = createTimeline(config.durationMs);
   return {
     duration: timeline.duration,
     quality,
-    draw(ctx, elapsed, scale) {
+    draw(ctx, elapsed, scale, resized) {
       const { name, progress } = timeline.at(elapsed);
+      const still = name === 'hold' || name === 'fade'
+        || (name === 'whalePulse' && config.whale?.pulseMode !== 'faint');
+      const key = name === 'fade' ? 'whalePulse' : name;
+      if (!resized && retained === key) return name === 'fade' ? 1 - smooth(progress) : 1;
+      retained = still ? key : undefined;
+      ctx.clearRect(0, 0, width, height);
+      const d = config.durationMs;
+      const orbit = (elapsed - d.signature - d.hold) / (d.transition + d.whaleOutline);
+      if (orbit > 0 && orbit < 1) wake(ctx, whale.bounds, orbit, config.colors);
       switch (name) {
         case 'signature':
-          signature.write(ctx, progress, scale, quality);
+          // Let the horizon and pen light come up during initial workspace focus.
+          signature.write(ctx, Math.max(0, (progress - 0.14) / 0.86), quality);
           break;
         case 'hold':
           ctx.globalAlpha = 1;
@@ -125,7 +139,9 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
     position: 'absolute', inset: '0', zIndex: '2147483647', overflow: 'hidden',
     background: initialBackground, opacity: '1', pointerEvents: 'auto', touchAction: 'none',
   });
-  Object.assign(canvas.style, { display: 'block', width: '100%', height: '100%' });
+  Object.assign(canvas.style, {
+    position: 'absolute', left: '50%', top: '45%', transform: 'translate(-50%, -50%)', zIndex: '1',
+  });
   layer.append(canvas);
   let frame;
   let frameTimer;
@@ -199,15 +215,31 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
 
     liveConfig = resolveConfig(resource.defaults, config);
     const { logicalSize, colors } = liveConfig;
-    layer.style.background = `radial-gradient(ellipse at center, ${colors.backgroundCenter} 0%, ${colors.background} 74%)`;
+    layer.style.background = `radial-gradient(ellipse 50% 12% at 50% 80%, #087dff8f, transparent 100%),
+      radial-gradient(ellipse 55% 47% at 50% 68%, ${colors.backgroundCenter}, transparent 100%),
+      radial-gradient(ellipse 32% 50% at 91% 51%, #31219045, transparent),
+      radial-gradient(ellipse 36% 40% at 6% 67%, #0665984d, transparent),
+      radial-gradient(ellipse 68% 54% at 50% 43%, #081634, ${colors.background} 98%)`;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) canvas.style.top = '50%';
     if (waitForStart) {
+      // No Canvas or JS animation loop while the workspace occupies the renderer.
+      const dawn = document.createElement('div');
+      Object.assign(dawn.style, {
+        position: 'absolute', inset: '76% 20% 16%',
+        background: 'radial-gradient(ellipse 50% 4% at center, #e0ffff, #48bbff88 22%, transparent), radial-gradient(ellipse 30% 48% at center, #26aaff80, transparent)',
+      });
+      layer.append(dawn);
+      if (!reduced) dawn.animate?.({ transform: ['scaleX(0.05)', 'scaleX(1)'] }, { duration: 1750, easing: 'ease-out' });
       await waitForStart(preparation.signal);
       if (finished || skipping) return;
+      dawn.remove();
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D unavailable');
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const scene = createScene(document, resource, liveConfig, reduced);
+    const tide = reduced ? null : createTide(layer, liveConfig.durationMs);
+    if (!reduced) canvas.animate?.({ opacity: [0, 1] }, { duration: 400, easing: 'ease-out' });
     timer = window.setTimeout(() => finish('error', new Error('Splash rendering timed out')), scene.duration + 900);
 
     let startTime;
@@ -229,7 +261,7 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
       };
       frame = window.requestAnimationFrame(advance);
       // Some Windows WebContentsViews can paint without receiving begin-frame callbacks.
-      frameTimer = window.setTimeout(advance, 1000 / 60);
+      frameTimer = window.setTimeout(advance, 34);
     }
     const draw = now => {
       try {
@@ -240,11 +272,20 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
           scheduleFrame();
           return;
         }
-        if (width !== cssWidth || height !== cssHeight || dpr !== pixelRatio) {
+        const resized = width !== cssWidth || height !== cssHeight || dpr !== pixelRatio;
+        if (resized) {
           [cssWidth, cssHeight, pixelRatio] = [width, height, dpr];
-          canvas.width = Math.round(width * dpr);
-          canvas.height = Math.round(height * dpr);
-          scale = Math.min(canvas.width / logicalSize.width, canvas.height / logicalSize.height);
+          // Keep the animated texture around the ink and its wake, even at 2–3x DPR.
+          const fit = Math.min(width / logicalSize.width, height / logicalSize.height)
+            * (1 + 0.18 * smooth((1.3 - width / height) / 0.55));
+          const tileWidth = logicalSize.width * fit * 0.82;
+          const tileHeight = logicalSize.height * fit * 0.74;
+          const ratio = Math.min(dpr, 1600 / tileWidth, 880 / tileHeight);
+          canvas.style.width = tileWidth + 'px';
+          canvas.style.height = tileHeight + 'px';
+          canvas.width = Math.max(1, Math.round(tileWidth * ratio));
+          canvas.height = Math.max(1, Math.round(tileHeight * ratio));
+          scale = fit * ratio;
           originX = (canvas.width - logicalSize.width * scale) / 2;
           originY = (canvas.height - logicalSize.height * scale) / 2;
         }
@@ -255,12 +296,11 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
           return;
         }
         if (previous !== undefined) scene.quality.observe(now - previous);
-        ctx.resetTransform();
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.setTransform(scale, 0, 0, scale, originX, originY);
         ctx.globalAlpha = 1;
-        currentOpacity = scene.draw(ctx, elapsed, scale);
-        layer.style.opacity = String(currentOpacity);
+        currentOpacity = scene.draw(ctx, elapsed, scale, resized);
+        tide?.(elapsed, width, height, dpr, scene.quality);
+        if (currentOpacity !== 1) layer.style.opacity = String(currentOpacity);
         if (previous === undefined) notify(onStart, { durationMs: scene.duration, reducedMotion: reduced });
         previous = now;
         if (!finished && !skipping) scheduleFrame();

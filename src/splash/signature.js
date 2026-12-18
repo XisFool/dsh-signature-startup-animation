@@ -1,5 +1,5 @@
 import { createInk, locate, sampleStroke } from './paths.js';
-import { drawTip, glowStroke, inkGradient } from './glow.js';
+import { drawTip, inkGradient } from './glow.js';
 
 export function createSignature(document, artwork, config) {
   const location = locate(artwork, config.logicalSize, 0.6);
@@ -18,16 +18,26 @@ export function createSignature(document, artwork, config) {
   let cacheScale;
   let cacheLayers;
 
-  function paint(ctx, path, scale, quality) {
-    glowStroke(ctx, path, width, inkGradient(ctx, bounds, config.colors), config, scale, quality, { skipLargeBlur: true });
+  function paint(ctx, path, quality) {
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    if (quality.glowLayers) {
+      ctx.strokeStyle = config.colors.brand + '36';
+      ctx.lineWidth = width + 4;
+      ctx.stroke(path);
+    }
+    ctx.strokeStyle = inkGradient(ctx, bounds, config.colors);
+    ctx.lineWidth = width;
+    ctx.stroke(path);
+    ctx.restore();
   }
 
   return {
     strokes,
     bounds,
-    write(ctx, progress, scale, quality) {
+    write(ctx, progress, quality) {
       const frame = ink.at(progress);
-      paint(ctx, frame.path, scale, quality);
+      paint(ctx, frame.path, quality);
       drawTip(ctx, frame, width, config.colors);
     },
     hold(ctx, scale, quality) {
@@ -38,7 +48,7 @@ export function createSignature(document, artwork, config) {
         const cached = cache.getContext('2d');
         if (!cached) throw new Error('Signature cache unavailable');
         cached.setTransform(scale, 0, 0, scale, -tile.x * scale, -tile.y * scale);
-        paint(cached, ink.whole, scale, quality);
+        paint(cached, ink.whole, quality);
         cacheScale = scale;
         cacheLayers = quality.glowLayers;
       }

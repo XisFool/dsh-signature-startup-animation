@@ -3,13 +3,14 @@ import { strokePath } from './paths.js';
 export function inkGradient(ctx, bounds, colors) {
   const gradient = ctx.createLinearGradient(bounds.x, bounds.y + bounds.height * 0.65,
     bounds.x + bounds.width, bounds.y + bounds.height * 0.35);
-  gradient.addColorStop(0, colors.brand);
-  gradient.addColorStop(0.58, colors.light);
-  gradient.addColorStop(1, colors.highlight);
+  gradient.addColorStop(0, '#83a2ff');
+  gradient.addColorStop(0.34, colors.light);
+  gradient.addColorStop(0.69, colors.highlight);
+  gradient.addColorStop(1, '#93acff');
   return gradient;
 }
 
-export function glowStroke(ctx, path, width, color, config, scale, quality, options = {}) {
+export function glowStroke(ctx, path, width, color, config, scale, quality) {
   const { glow, colors } = config;
   ctx.save();
   ctx.lineCap = 'round';
@@ -18,7 +19,7 @@ export function glowStroke(ctx, path, width, color, config, scale, quality, opti
   ctx.strokeStyle = color;
   const opacity = ctx.globalAlpha;
   ctx.shadowColor = colors.brand;
-  if (!options.skipLargeBlur && quality.glowLayers === 2 && glow.largeRadiusPx > 0) {
+  if (quality.glowLayers === 2 && glow.largeRadiusPx > 0) {
     ctx.globalAlpha = opacity * glow.largeOpacity;
     ctx.shadowBlur = glow.largeRadiusPx * scale;
     ctx.stroke(path);
@@ -32,6 +33,25 @@ export function glowStroke(ctx, path, width, color, config, scale, quality, opti
   ctx.globalAlpha = opacity;
   ctx.stroke(path);
   ctx.restore();
+}
+
+export function flare(ctx, x, y, radius, colors) {
+  const halo = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  halo.addColorStop(0, '#ffffff');
+  halo.addColorStop(0.065, colors.highlight);
+  halo.addColorStop(0.17, colors.light + '96');
+  halo.addColorStop(0.42, colors.brand + '40');
+  halo.addColorStop(1, colors.brand + '00');
+  ctx.fillStyle = halo;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  const star = new Path2D();
+  star.moveTo(x - radius * 1.25, y);
+  star.bezierCurveTo(x, y - 1, x - 1, y, x, y - radius * 0.6);
+  star.bezierCurveTo(x + 1, y, x, y - 1, x + radius * 1.25, y);
+  star.bezierCurveTo(x, y + 1, x + 1, y, x, y + radius * 0.6);
+  star.bezierCurveTo(x - 1, y, x, y + 1, x - radius * 1.25, y);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill(star);
 }
 
 export function drawTip(ctx, ink, width, colors) {
@@ -51,13 +71,6 @@ export function drawTip(ctx, ink, width, colors) {
     ctx.stroke(strokePath(stroke, from, to));
   }
   ctx.globalAlpha = baseAlpha;
-  const radius = width * 3.4;
-  const halo = ctx.createRadialGradient(head.x, head.y, 0, head.x, head.y, radius);
-  halo.addColorStop(0, colors.highlight);
-  halo.addColorStop(0.22, colors.highlight);
-  halo.addColorStop(0.46, colors.light + 'a0');
-  halo.addColorStop(1, colors.brand + '00');
-  ctx.fillStyle = halo;
-  ctx.fillRect(head.x - radius, head.y - radius, radius * 2, radius * 2);
+  flare(ctx, head.x, head.y, width * 11, colors);
   ctx.restore();
 }
