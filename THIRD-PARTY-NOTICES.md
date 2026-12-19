@@ -45,4 +45,4 @@ USE RESTRICTION:
 
 ## DeepSeek 鲸鱼标志
 
-`assets/whale.svg` 取自 DeepSeek API 文档的蓝色标志，插件图标及动画复用该素材。对外使用品牌素材时，请遵循 DeepSeek 对描述性使用、保持标志准确以及避免误导关联的要求。 [标志原文件](https://api-docs.deepseek.com/img/favicon.svg) · [品牌素材使用规范](https://github.com/deepseek-ai/awesome-deepseek-integration/blob/main/docs/_logo%20svg/guidelines.md)
+`assets/whale.svg` 取自 DeepSeek API 文档的蓝色标志，插件图标、动画及离线预览页复用该素材。对外使用品牌素材时，请遵循 DeepSeek 对描述性使用、保持标志准确以及避免误导关联的要求。 [标志原文件](https://api-docs.deepseek.com/img/favicon.svg) · [品牌素材使用规范](https://github.com/deepseek-ai/awesome-deepseek-integration/blob/main/docs/_logo%20svg/guidelines.md)
