@@ -1,5 +1,5 @@
 import { createInk, locate, sampleStroke, strokePath } from './paths.js';
-import { drawTip, flare, glowStroke } from './glow.js';
+import { drawTip, flare } from './glow.js';
 import { mix, smooth } from './timeline.js';
 
 const BASE_OUTLINE_ALPHA = 0.58;
@@ -15,7 +15,6 @@ export function createWhale(document, artwork, config) {
   // The third subpath is the eye in the unmodified official SVG.
   const paths = contours.map(d => sampleStroke(d, location));
   const strokes = paths.filter((_, index) => index !== 2);
-  const eye = strokePath(paths[2]);
   const eyeRim = paths[2].points;
   const opposite = eyeRim[Math.floor(eyeRim.length / 2)];
   const eyeX = (eyeRim[0].x + opposite.x) / 2;
@@ -29,7 +28,7 @@ export function createWhale(document, artwork, config) {
   const cx = bounds.x + bounds.width / 2;
   const cy = bounds.y + bounds.height / 2;
   const reach = Math.hypot(bounds.width, bounds.height) * 0.63;
-  const padding = 12 + 3 * config.glow.largeRadiusPx;
+  const padding = Math.max(12 + 3 * config.glow.largeRadiusPx, Math.ceil(bounds.width * 0.22));
   const tile = {
     x: bounds.x - padding,
     y: bounds.y - padding,
@@ -39,7 +38,6 @@ export function createWhale(document, artwork, config) {
   let staticCache;
   let cacheScale;
   let cacheLayers;
-  let cacheEye;
 
   // Directional axis for soft-edge linear body fill.
   const dirX = 0.96;
@@ -52,17 +50,48 @@ export function createWhale(document, artwork, config) {
   ];
   const minProj = Math.min(...cornerProjs);
   const maxProj = Math.max(...cornerProjs);
-  const feather = bounds.width * 0.34;
+  const feather = bounds.width * 0.72;
+  const auraRx = bounds.width * 0.5 + padding - 6;
+  const auraRy = bounds.height * 0.5 + padding - 6;
+
+  function paintAura(ctx, alpha) {
+    if (alpha <= 0.001) return;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(cx, cy);
+    ctx.scale(auraRx / auraRy, 1);
+    const aura = ctx.createRadialGradient(0, 0, 0, 0, 0, auraRy);
+    aura.addColorStop(0, '#4d78ff38');
+    aura.addColorStop(0.38, '#3b6dff1e');
+    aura.addColorStop(0.72, '#1a42b80a');
+    aura.addColorStop(1, '#0b246100');
+    ctx.fillStyle = aura;
+    ctx.fillRect(-auraRy, -auraRy, auraRy * 2, auraRy * 2);
+    ctx.restore();
+  }
 
   function caption(ctx, opacity) {
     if (opacity <= 0.001) return;
+    const eased = smooth(opacity);
+    const ruleY = cy + bounds.height * 0.5 + 48;
+    const ruleHalf = 54 * eased;
     ctx.save();
-    ctx.globalAlpha = opacity * 0.9;
-    ctx.fillStyle = colors.highlight;
-    ctx.font = '500 24px "Segoe UI", sans-serif';
-    ctx.letterSpacing = '8px';
+    // Delicate luminous hairline framing the lockup.
+    if (ruleHalf > 1) {
+      const rule = ctx.createLinearGradient(cx - ruleHalf, ruleY, cx + ruleHalf, ruleY);
+      rule.addColorStop(0, colors.light + '00');
+      rule.addColorStop(0.5, colors.light + 'b8');
+      rule.addColorStop(1, colors.light + '00');
+      ctx.globalAlpha = eased * 0.82;
+      ctx.fillStyle = rule;
+      ctx.fillRect(cx - ruleHalf, ruleY, ruleHalf * 2, 1.4);
+    }
+    ctx.globalAlpha = eased * 0.88;
+    ctx.fillStyle = '#e0f1ff';
+    ctx.font = '500 22px "Segoe UI", "Inter", system-ui, sans-serif';
+    ctx.letterSpacing = '9px';
     ctx.textAlign = 'center';
-    ctx.fillText('DEEPSEEK HARNESS', cx + 4, cy + bounds.height * 0.5 + 84 - opacity * 14);
+    ctx.fillText('DEEPSEEK HARNESS', cx + 4.5, ruleY + 46 + (1 - eased) * 10);
     ctx.restore();
   }
 
@@ -79,19 +108,16 @@ export function createWhale(document, artwork, config) {
     ctx.restore();
   }
 
-  function paintStatic(ctx, scale, quality, showEye) {
+  function paintStatic(ctx, scale, quality) {
     ctx.save();
+    if (quality.glowLayers > 0) paintAura(ctx, 0.9);
     if (quality.glowLayers > 0) {
       ctx.shadowColor = colors.brand;
-      ctx.shadowBlur = scale * config.glow.smallRadiusPx;
+      ctx.shadowBlur = scale * config.glow.smallRadiusPx * 1.1;
     }
     ctx.fillStyle = colors.brand;
     ctx.fill(fill, 'nonzero');
     ctx.shadowBlur = 0;
-    if (showEye) {
-      ctx.globalAlpha = 0.64;
-      glowStroke(ctx, eye, width * 0.72, colors.highlight, config, scale, quality);
-    }
     ctx.restore();
   }
 
@@ -126,18 +152,20 @@ export function createWhale(document, artwork, config) {
       ctx.restore();
     },
     reveal(ctx, progress, scale, quality) {
-      caption(ctx, smooth((progress - 0.33) / 0.67));
+      caption(ctx, smooth((progress - 0.3) / 0.7));
       if (progress > 0) {
         const p = smooth(progress);
+        if (quality.glowLayers > 0) paintAura(ctx, 0.9 * p);
         let light;
         if (fillMode === 'linear') {
           const headProj = minProj + (maxProj - minProj + feather) * p;
           const tailProj = headProj - feather;
           light = ctx.createLinearGradient(tailProj * dirX, tailProj * dirY, headProj * dirX, headProj * dirY);
           light.addColorStop(0, colors.brand);
-          light.addColorStop(0.45, '#438bff');
-          light.addColorStop(0.76, colors.light);
-          light.addColorStop(0.84, colors.highlight);
+          light.addColorStop(0.36, '#5284ff');
+          light.addColorStop(0.58, '#78ccff');
+          light.addColorStop(0.72, '#c8eeff');
+          light.addColorStop(0.86, '#70b6ff44');
           light.addColorStop(1, colors.brand + '00');
         } else {
           const radius = reach * p;
@@ -150,38 +178,32 @@ export function createWhale(document, artwork, config) {
         ctx.fill(fill, 'nonzero');
       }
       drawBaseOutline(ctx, OUTLINE_END_ALPHA * (1 - smooth(progress)));
-      if (progress > 0.52 && progress < 1) {
+      if (progress > 0.5 && progress < 1) {
         ctx.save();
-        ctx.globalAlpha = Math.sin((progress - 0.52) / 0.48 * Math.PI) ** 2;
-        flare(ctx, eyeX, eyeY, 42, colors);
-        ctx.restore();
-      }
-      if (progress > 0.8) {
-        ctx.save();
-        ctx.globalAlpha = 0.8 * smooth((progress - 0.8) / 0.2);
-        glowStroke(ctx, eye, width * 0.72, colors.highlight, config, scale, quality);
+        ctx.globalAlpha = 0.85 * Math.sin((progress - 0.5) / 0.5 * Math.PI) ** 2;
+        flare(ctx, eyeX, eyeY, 30, colors);
         ctx.restore();
       }
     },
     full(ctx, pulse, scale, quality, showEye = true) {
       if (showEye) caption(ctx, 1);
       if (pulse <= 0) {
-        if (!staticCache || cacheScale !== scale || cacheLayers !== quality.glowLayers || cacheEye !== showEye) {
+        if (!staticCache || cacheScale !== scale || cacheLayers !== quality.glowLayers) {
           staticCache = document.createElement('canvas');
           staticCache.width = Math.max(1, Math.ceil(tile.width * scale));
           staticCache.height = Math.max(1, Math.ceil(tile.height * scale));
           const cached = staticCache.getContext('2d');
           if (!cached) throw new Error('Whale cache unavailable');
           cached.setTransform(scale, 0, 0, scale, -tile.x * scale, -tile.y * scale);
-          paintStatic(cached, scale, quality, showEye);
+          paintStatic(cached, scale, quality);
           cacheScale = scale;
           cacheLayers = quality.glowLayers;
-          cacheEye = showEye;
         }
         ctx.drawImage(staticCache, tile.x, tile.y, staticCache.width / scale, staticCache.height / scale);
         return;
       }
       ctx.save();
+      if (quality.glowLayers > 0) paintAura(ctx, 0.9 + pulse * 0.1);
       if (quality.glowLayers > 0) {
         ctx.shadowColor = colors.brand;
         ctx.shadowBlur = scale * (config.glow.smallRadiusPx + pulse * config.glow.largeRadiusPx * 1.5);
@@ -192,10 +214,6 @@ export function createWhale(document, artwork, config) {
       ctx.globalAlpha = pulse * config.glow.pulseOpacity;
       ctx.fillStyle = colors.light;
       ctx.fill(fill, 'nonzero');
-      if (showEye) {
-        ctx.globalAlpha = 0.64 + pulse * 0.22;
-        glowStroke(ctx, eye, width * 0.72, colors.highlight, config, scale, quality);
-      }
       ctx.restore();
     },
   };

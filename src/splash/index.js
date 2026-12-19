@@ -55,7 +55,7 @@ function createScene(document, asset, config, reduced) {
         ctx.clearRect(0, 0, width, height);
         const progress = elapsed / config.durationMs.reducedMotion;
         ctx.globalAlpha = progress < 0.34 ? smooth(progress / 0.34) : 1;
-        whale.full(ctx, 0, scale, quality, false);
+        whale.full(ctx, 0, scale, quality, true);
         return progress > 0.62 ? smooth((1 - progress) / 0.38) : 1;
       },
     };
@@ -215,22 +215,32 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
 
     liveConfig = resolveConfig(resource.defaults, config);
     const { logicalSize, colors } = liveConfig;
-    layer.style.background = `radial-gradient(ellipse 50% 12% at 50% 80%, #087dff8f, transparent 100%),
-      radial-gradient(ellipse 55% 47% at 50% 68%, ${colors.backgroundCenter}, transparent 100%),
-      radial-gradient(ellipse 32% 50% at 91% 51%, #31219045, transparent),
-      radial-gradient(ellipse 36% 40% at 6% 67%, #0665984d, transparent),
-      radial-gradient(ellipse 68% 54% at 50% 43%, #081634, ${colors.background} 98%)`;
+    layer.style.background = `radial-gradient(ellipse 68% 30% at 50% 85%, #1274ee56 0%, #0e4db828 42%, #071e560a 74%, transparent 100%),
+      radial-gradient(ellipse 72% 54% at 50% 66%, ${colors.backgroundCenter}b8 0%, ${colors.backgroundCenter}52 52%, transparent 100%),
+      radial-gradient(ellipse 38% 52% at 88% 48%, #3e2ea83b 0%, #1e165c14 54%, transparent 100%),
+      radial-gradient(ellipse 40% 44% at 10% 64%, #0a6ca23b 0%, #06345c14 54%, transparent 100%),
+      radial-gradient(ellipse 84% 72% at 50% 38%, #071430 0%, #03091a 52%, ${colors.background} 96%)`;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) canvas.style.top = '50%';
     if (waitForStart) {
       // No Canvas or JS animation loop while the workspace occupies the renderer.
       const dawn = document.createElement('div');
       Object.assign(dawn.style, {
-        position: 'absolute', inset: '76% 20% 16%',
-        background: 'radial-gradient(ellipse 50% 4% at center, #e0ffff, #48bbff88 22%, transparent), radial-gradient(ellipse 30% 48% at center, #26aaff80, transparent)',
+        position: 'absolute', left: '0', right: '0', top: '74%', height: '1px',
+        background: 'linear-gradient(90deg, transparent 0%, #2a8dff40 18%, #7be8ffcc 46%, #eefbff 50%, #7be8ffcc 54%, #2a8dff40 82%, transparent 100%)',
+        boxShadow: '0 0 28px 6px #2d9cff66, 0 0 72px 22px #1468e642',
+        transformOrigin: 'center center',
       });
       layer.append(dawn);
-      if (!reduced) dawn.animate?.({ transform: ['scaleX(0.05)', 'scaleX(1)'] }, { duration: 1750, easing: 'ease-out' });
+      if (!reduced) {
+        dawn.animate?.(
+          [
+            { transform: 'scaleX(0.08)', opacity: 0.25 },
+            { transform: 'scaleX(1)', opacity: 1 },
+          ],
+          { duration: 1600, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' },
+        );
+      }
       await waitForStart(preparation.signal);
       if (finished || skipping) return;
       dawn.remove();
@@ -239,7 +249,6 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
     if (!ctx) throw new Error('Canvas 2D unavailable');
     const scene = createScene(document, resource, liveConfig, reduced);
     const tide = reduced ? null : createTide(layer, liveConfig.durationMs);
-    if (!reduced) canvas.animate?.({ opacity: [0, 1] }, { duration: 400, easing: 'ease-out' });
     timer = window.setTimeout(() => finish('error', new Error('Splash rendering timed out')), scene.duration + 900);
 
     let startTime;
@@ -296,6 +305,9 @@ export function playSplash(container, { config, onSkip, onDone, onStart, signal,
           return;
         }
         if (previous !== undefined) scene.quality.observe(now - previous);
+        if (!reduced && canvas.style.opacity !== '1') {
+          canvas.style.opacity = elapsed < 400 ? String(smooth(elapsed / 400)) : '1';
+        }
         ctx.setTransform(scale, 0, 0, scale, originX, originY);
         ctx.globalAlpha = 1;
         currentOpacity = scene.draw(ctx, elapsed, scale, resized);
