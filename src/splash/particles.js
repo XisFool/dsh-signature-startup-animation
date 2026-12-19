@@ -143,10 +143,10 @@ export function createParticles(document, signature, whale, config) {
       ctx.globalAlpha = effectiveAlpha;
       // Tiny grains have no visible halo at this scale. Keep texture reads
       // for the brighter, defocused points in front of them.
-      if (p.radius > 4.3 * radiusScale) {
+      if (p.radius > 4.0 * radiusScale) {
         ctx.drawImage(sprites, p.sprite * 32, 0, 32, 32, x - radius, y - radius, radius * 2, radius * 2);
       } else {
-        const size = radius * 0.78;
+        const size = radius * 0.72;
         ctx.fillStyle = colors[p.sprite];
         ctx.fillRect(x - size / 2, y - size / 2, size, size);
       }
